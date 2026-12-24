@@ -7,12 +7,6 @@ internal sealed class SetupForm : Form
     private readonly TextBox url = new() { Dock = DockStyle.Fill };
     private readonly TextBox workstation = new() { Dock = DockStyle.Fill };
     private readonly TextBox key = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
-    private readonly CheckBox patronSignIn = new()
-    {
-        Text = "Enable library sign-in for the local LIBRARY GUEST account",
-        AutoSize = true,
-        MaximumSize = new Size(470, 0)
-    };
     private readonly Button install = new() { Text = "Install or update connection", AutoSize = true };
 
     public SetupForm()
@@ -33,11 +27,10 @@ internal sealed class SetupForm : Form
         };
         layout.Controls.Add(new Label
         {
-            Text = "The patron sign-in feature is not validated for public use.",
+            Text = "The library sign-in screen starts in LIBRARY GUEST. Setup does not change its Windows password.",
             AutoSize = true,
             MaximumSize = new Size(470, 0)
         });
-        layout.Controls.Add(patronSignIn);
         AddField(layout, "Dashboard HTTPS URL", url);
         AddField(layout, "Workstation ID", workstation);
         AddField(layout, "Agent key", key);
@@ -72,42 +65,53 @@ internal sealed class SetupForm : Form
         try
         {
             AgentConfig.Validate(config);
-            System.Security.Principal.SecurityIdentifier? guest = null;
-            string? guestPassword = null;
-            if (patronSignIn.Checked)
+            var guest = GuestAccount.Find();
+            if (GuestSessions.Find().Length != 0)
             {
-                var choice = MessageBox.Show(this,
-                    "Setup will change the Windows password for LIBRARY GUEST and add a library sign-in tile. "
-                    + "Back up that account's encrypted files and saved credentials first. Other Windows accounts are not changed. "
-                    + "Other guest sign-in methods, such as a PIN or fingerprint, could bypass library sign-in. "
-                    + "This unvalidated sign-in component could disrupt Windows sign-in, including for administrators. "
-                    + "Do not install it on a computer you rely on. Continue?",
-                    "Configure library sign-in", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (choice != DialogResult.Yes)
-                {
-                    return;
-                }
-
-                guest = GuestLogonSetup.Check();
-                if (!GuestCredentialStore.IsConfigured)
-                {
-                    using var passwordForm = new GuestPasswordForm();
-                    if (passwordForm.ShowDialog(this) != DialogResult.OK)
-                    {
-                        return;
-                    }
-
-                    guestPassword = passwordForm.TakePassword();
-                }
+                throw new InvalidOperationException("Sign out LIBRARY GUEST before updating the agent.");
             }
 
             install.Enabled = false;
-            var updated = AgentInstaller.Install(config);
-            AgentInstaller.EnsureTrayInstalled();
-            if (guest is not null)
+            using var setupLock = new Mutex(false, @"Global\CLMRRAgentSetup");
+            var acquired = false;
+            bool updated;
+            try
             {
+                try
+                {
+                    acquired = setupLock.WaitOne(0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                    MessageBox.Show(this, "A previous setup did not finish. Check its results if this update fails.",
+                        Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+
+                if (!acquired)
+                {
+                    throw new InvalidOperationException("Another CLM agent setup is already running.");
+                }
+
+                updated = AgentInstaller.Install(config);
+                AgentInstaller.EnsureTrayInstalled();
                 PatronStartup.Install(guest);
-                GuestLogonSetup.Install(guest, guestPassword);
+                AgentInstaller.EnsureServiceRunning();
+                try
+                {
+                    AgentInstaller.RemoveOldComponents();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    throw new InvalidOperationException($"Setup completed, but old component cleanup failed: {ex.Message}", ex);
+                }
+            }
+            finally
+            {
+                if (acquired)
+                {
+                    setupLock.ReleaseMutex();
+                }
             }
 
             key.Clear();
@@ -115,11 +119,8 @@ internal sealed class SetupForm : Form
                 ? "Connection details updated."
                 : "Agent installed and the service start was requested.";
             message += " Check the dashboard for connection status. The tray icon appears after you sign in again; "
-                + "you can also open Clm.Rr.Agent.Tray.exe from the CLM-RR Agent program folder.";
-            if (guest is not null)
-            {
-                message += " Library sign-in was configured but has not been validated. Keep the administrator account available.";
-            }
+                + "you can also open Clm.Rr.Agent.Tray.exe from the CLM-RR Agent program folder. "
+                + "The library sign-in screen starts when LIBRARY GUEST signs in.";
             MessageBox.Show(this, message,
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Close();

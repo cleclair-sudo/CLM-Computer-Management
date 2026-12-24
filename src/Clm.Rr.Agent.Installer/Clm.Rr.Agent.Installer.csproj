@@ -10,16 +10,14 @@
   <ItemGroup>
     <Compile Include="..\Clm.Rr.Agent\AgentConfig.cs" Link="AgentConfig.cs" />
     <Compile Include="..\Clm.Rr.Agent\GuestAccount.cs" Link="GuestAccount.cs" />
-    <Compile Include="..\Clm.Rr.Agent\GuestCredentialStore.cs" Link="GuestCredentialStore.cs" />
     <Compile Include="..\Clm.Rr.Agent\GuestSessions.cs" Link="GuestSessions.cs" />
+    <Compile Remove="GuestLogonSetup.cs;GuestPasswordForm.cs" />
     <EmbeddedResource Include="..\..\build-agent-single\Clm.Rr.Agent.exe"
                       LogicalName="Clm.Rr.Agent.exe" />
     <EmbeddedResource Include="..\..\build-agent-tray\Clm.Rr.Agent.Tray.exe"
                       LogicalName="Clm.Rr.Agent.Tray.exe" />
     <EmbeddedResource Include="..\..\build-patron-preview\Clm.Rr.Patron.exe"
                       LogicalName="Clm.Rr.Patron.exe" />
-    <EmbeddedResource Include="..\..\build-windows-logon\Clm.Rr.WindowsLogon.dll"
-                      LogicalName="Clm.Rr.WindowsLogon.dll" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 </Project>

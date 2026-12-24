@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using System.Text;
 using System.Text.Json;
 using Clm.Rr.Core;
 using Microsoft.Win32.SafeHandles;
@@ -14,86 +13,11 @@ namespace Clm.Rr.Agent;
 
 internal sealed class PatronPipes(PatronCoordinator coordinator)
 {
-    private const string LoginPipe = "CLMRR.WindowsLogon.v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        var tasks = new[] { RunLogonPipeAsync(shutdown.Token), RunGuestPipeAsync(shutdown.Token) };
-        try
-        {
-            var finished = await Task.WhenAny(tasks);
-            await finished;
-        }
-        finally
-        {
-            shutdown.Cancel();
-            try
-            {
-                await Task.WhenAll(tasks);
-            }
-            catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-            {
-            }
-        }
-    }
-
-    private async Task RunLogonPipeAsync(CancellationToken cancellationToken)
-    {
-        while (!cancellationToken.IsCancellationRequested)
-        {
-            using var pipe = new NamedPipeServerStream(LoginPipe, PipeDirection.InOut, 1,
-                PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-            await pipe.WaitForConnectionAsync(cancellationToken);
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
-            try
-            {
-                var session = ClientSession(pipe);
-                var bytes = new byte[148];
-                var response = new byte[260];
-                try
-                {
-                    await pipe.ReadExactlyAsync(bytes, timeout.Token);
-                    var magic = BinaryPrimitives.ReadUInt32LittleEndian(bytes);
-                    var username = Encoding.Unicode.GetString(bytes, 4, 130).TrimEnd('\0');
-                    var passcode = Encoding.Unicode.GetString(bytes, 134, 14).TrimEnd('\0');
-                    if (magic == 0x324D4C43)
-                    {
-                        coordinator.AbortLogon(session);
-                    }
-                    else if (magic == 0x314D4C43 && username.Length is >= 1 and <= 64
-                        && !username.Any(char.IsControl) && passcode.Length == 6
-                        && passcode.All(ch => ch >= '0' && ch <= '9'))
-                    {
-                        var password = await coordinator.SignInAsync(username, passcode, session, timeout.Token);
-                        if (password is not null)
-                        {
-                            BinaryPrimitives.WriteInt32LittleEndian(response, 1);
-                            Encoding.Unicode.GetBytes(password.AsSpan(), response.AsSpan(4, 256));
-                        }
-                    }
-
-                    await pipe.WriteAsync(response, timeout.Token);
-                    await pipe.FlushAsync(timeout.Token);
-                }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(bytes);
-                    CryptographicOperations.ZeroMemory(response);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or InvalidOperationException or Win32Exception or HttpRequestException
-                or OperationCanceledException or System.Security.Cryptography.CryptographicException)
-            {
-                if (!cancellationToken.IsCancellationRequested)
-                {
-                    AgentWorker.Log($"Windows patron sign-in could not be completed: {ex.Message}");
-                }
-            }
-        }
+        await RunGuestPipeAsync(cancellationToken);
     }
 
     private async Task RunGuestPipeAsync(CancellationToken cancellationToken)
@@ -114,7 +38,7 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, permissions);
             await pipe.WaitForConnectionAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            timeout.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
                 var session = ClientSession(pipe);
@@ -143,7 +67,25 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                     await pipe.ReadExactlyAsync(bytes, timeout.Token);
                     var request = JsonSerializer.Deserialize<PatronRequest>(bytes, Json)
                         ?? throw new InvalidDataException("The patron request is empty.");
-                    var result = coordinator.GuestRequest(session, request.Action);
+                    PatronResponse result;
+                    if (request.Action == "login")
+                    {
+                        if (request.Username is null || request.Username.Length is < 1 or > 64
+                            || request.Username.Any(char.IsControl) || request.Passcode is null
+                            || request.Passcode.Length != 6
+                            || !request.Passcode.All(ch => ch >= '0' && ch <= '9'))
+                        {
+                            result = new PatronResponse("login", "Enter your username and six-digit passcode.", null);
+                        }
+                        else
+                        {
+                            result = await coordinator.SignInAsync(request.Username, request.Passcode, session, timeout.Token);
+                        }
+                    }
+                    else
+                    {
+                        result = coordinator.GuestRequest(session, request.Action);
+                    }
                     var response = JsonSerializer.SerializeToUtf8Bytes(result, Json);
                     BinaryPrimitives.WriteInt32LittleEndian(header, response.Length);
                     await pipe.WriteAsync(header, timeout.Token);
@@ -156,7 +98,8 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                or InvalidOperationException or Win32Exception or OperationCanceledException or JsonException)
+                or InvalidOperationException or Win32Exception or OperationCanceledException or JsonException
+                or HttpRequestException)
             {
                 if (!cancellationToken.IsCancellationRequested)
                 {

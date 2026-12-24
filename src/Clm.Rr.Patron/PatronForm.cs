@@ -7,6 +7,10 @@ internal sealed class PatronForm : Form
 {
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
     private readonly Label remaining = new() { AutoSize = true };
+    private readonly TextBox username = new() { Width = 260, MaxLength = 64 };
+    private readonly TextBox passcode = new() { Width = 260, MaxLength = 6, UseSystemPasswordChar = true };
+    private readonly Button signIn = new() { Text = "Sign in", AutoSize = true };
+    private readonly FlowLayoutPanel login = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Check connection", AutoSize = true };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
@@ -23,7 +27,7 @@ internal sealed class PatronForm : Form
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ControlBox = false;
-        Size = new Size(330, 165);
+        Size = new Size(330, 310);
         var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
         Location = new Point(area.Right - Width, area.Top);
 
@@ -36,6 +40,12 @@ internal sealed class PatronForm : Form
         };
         layout.Controls.Add(remaining);
         layout.Controls.Add(message);
+        login.Controls.Add(new Label { Text = "Library username", AutoSize = true });
+        login.Controls.Add(username);
+        login.Controls.Add(new Label { Text = "Passcode", AutoSize = true });
+        login.Controls.Add(passcode);
+        login.Controls.Add(signIn);
+        layout.Controls.Add(login);
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([end, refresh]);
         layout.Controls.Add(buttons);
@@ -43,6 +53,8 @@ internal sealed class PatronForm : Form
 
         end.Click += async (_, _) => await EndAsync();
         refresh.Click += async (_, _) => await RefreshAsync();
+        signIn.Click += async (_, _) => await SignInAsync();
+        AcceptButton = signIn;
         Shown += async (_, _) => await RefreshAsync();
         timer.Tick += async (_, _) =>
         {
@@ -54,6 +66,20 @@ internal sealed class PatronForm : Form
             }
         };
         timer.Start();
+    }
+
+    private async Task SignInAsync()
+    {
+        var name = username.Text.Trim();
+        var code = passcode.Text;
+        if (name.Length == 0 || code.Length != 6 || !code.All(ch => ch >= '0' && ch <= '9'))
+        {
+            message.Text = "Enter your username and six-digit passcode.";
+            return;
+        }
+
+        passcode.Clear();
+        await SendAsync(new PatronRequest(Guid.NewGuid(), "login", name, code), true);
     }
 
     private async Task EndAsync()
@@ -81,6 +107,7 @@ internal sealed class PatronForm : Form
         busy = true;
         end.Enabled = false;
         refresh.Enabled = false;
+        signIn.Enabled = false;
         try
         {
             var response = await AgentPipeClient.SendAsync(request, CancellationToken.None);
@@ -97,6 +124,7 @@ internal sealed class PatronForm : Form
         {
             busy = false;
             refresh.Enabled = !ending;
+            signIn.Enabled = !ending;
         }
     }
 
@@ -111,6 +139,7 @@ internal sealed class PatronForm : Form
 
         if (response.State == "active" && response.RemainingSeconds is >= 0)
         {
+            login.Visible = false;
             remainingAtUpdate = TimeSpan.FromSeconds(response.RemainingSeconds.Value);
             updatedAt = Stopwatch.GetTimestamp();
             end.Enabled = true;
@@ -120,6 +149,7 @@ internal sealed class PatronForm : Form
         }
 
         remainingAtUpdate = null;
+        login.Visible = true;
         remaining.Text = "";
         end.Enabled = false;
         message.Text = response.Message ?? "The session is unavailable. Please ask staff for help.";

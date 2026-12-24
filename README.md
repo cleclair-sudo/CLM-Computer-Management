@@ -9,15 +9,14 @@ Windows sign-in provider, and agent include experimental patron sign-in and
 session controls. **They have not been validated and must not be used to
 protect public computers or patron data.**
 
-The Windows sign-in component uses an existing local, non-administrator account
-named `LIBRARY GUEST`. It adds a Windows sign-in tile rather than a black
-post-login screen, and keeps the normal Windows sign-in providers. Other guest
-sign-in methods, such as a PIN or fingerprint, could bypass the library tile;
-the system cannot yet verify or prevent every such bypass. Do not rely on it
-for lockdown.
+The experimental patron screen starts after Windows sign-in to the existing
+local, non-administrator `LIBRARY GUEST` account. It accepts a username and
+six-digit passcode created under Public Logins in the dashboard. It is not a
+Windows lockdown and must not be relied on to restrict desktop access.
 
-The optional installer changes the guest account's password. Back up the
-account's encrypted files and saved credentials before changing its password.
+Earlier installers could change the guest account's password. The current
+installer leaves it unchanged and does not remove any earlier Windows sign-in
+provider or managed credential.
 It does not delete or reset profiles, and it does not clean patron information.
 The normal Windows administrator sign-in is not intentionally disabled, but a
 fault in the new provider could disrupt Windows sign-in for all accounts.
@@ -150,7 +149,7 @@ daily reuse, and credit resets have not been validated.
 
 The Windows agent runs as a service and includes experimental session control.
 It must not be used to protect patron sessions or data. A self-contained
-Windows installer can be built as described below; Windows sign-in and session
+Windows installer can be built as described below; patron sign-in and session
 recovery have not been validated.
 
 1. Make the dashboard available over HTTPS on a stable server IP. The server
@@ -171,14 +170,10 @@ recovery have not been validated.
 
 ### Start the agent with Windows
 
-To create the standalone installer, use a Windows computer with the .NET 10 SDK,
-Microsoft C++ build tools, and Windows SDK. Start PowerShell with the x64
-Visual C++ build environment loaded, then run these commands from the project
-directory:
+To create the standalone installer, use a Windows computer with the .NET 10 SDK.
+Run these commands from the project directory:
 
 ```powershell
-New-Item -ItemType Directory -Force build-windows-logon
-cl /nologo /std:c++17 /EHsc /W4 /MT /LD /DUNICODE /D_UNICODE /Fo"build-windows-logon\Provider.obj" src\Clm.Rr.WindowsLogon\Provider.cpp /link /DEF:src\Clm.Rr.WindowsLogon\Provider.def /IMPLIB:build-windows-logon\Clm.Rr.WindowsLogon.lib /OUT:build-windows-logon\Clm.Rr.WindowsLogon.dll ole32.lib advapi32.lib secur32.lib credui.lib
 dotnet publish src\Clm.Rr.Agent -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-single
 dotnet publish src\Clm.Rr.Agent.Tray -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-tray
 dotnet publish src\Clm.Rr.Patron -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-patron-preview
@@ -192,24 +187,25 @@ be trusted; the installer does not change Windows certificate trust.
 
 The installer copies the agent under Program Files and creates an automatic
 LocalSystem service. Running setup again replaces the HTTPS URL, workstation
-ID, agent key, and agent executable. It restarts the service if it was running,
-or leaves it stopped if it was stopped unless patron sign-in is enabled. It
+ID, agent key, and agent executable. It starts the service after setup. It
 does not erase the staff password, diagnostic logs, or Windows profiles. Incomplete or
 unexpected installations are not overwritten. If setup fails, check the
 reported error and the service before retrying.
 
 The installer also sets up staff tray controls if they are not already
-installed. You will be asked to create a local staff username and password. The tray icon
+installed. On updates, it stops the installed CLM agent, tray, and patron
+executables before replacing them. After a successful update it removes leftover
+CLM setup temporary files and backups from the installation folder, while keeping
+configuration, passwords, logs, and Windows profiles. It does not remove an
+earlier Windows sign-in provider. You will be asked to create a local staff
+username and password only if staff controls are not installed. The tray icon
 appears after the next Windows sign-in, or you can open
 `C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.Tray.exe` directly.
 
-For development only, setup offers an unchecked patron sign-in option. It
-requires an existing local, non-administrator `LIBRARY GUEST` account and its
-current Windows password, and changes that password to a managed one. It
-registers a Windows sign-in provider and a least-privilege guest logon task.
-Other Windows sign-in methods for the guest account can bypass the provider.
-Automatic Windows sign-in must be disabled before using this option. Do not
-enable it on a machine containing irreplaceable data or on a public computer.
+Setup configures the patron screen to run when `LIBRARY GUEST` signs in. It
+does not change the guest password or remove a Windows sign-in provider or
+managed password installed by an earlier version. The screen and session flow
+are unvalidated, and desktop lockdown is not implemented.
 
 Use the Services console or `Get-Service CLMRRAgent` to inspect its status.
 Do not install the service on a public workstation as a security control.

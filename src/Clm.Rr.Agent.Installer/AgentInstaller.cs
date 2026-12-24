@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.ServiceProcess;
+using System.Text.RegularExpressions;
 using Clm.Rr.Agent;
 using Microsoft.Win32;
 
@@ -128,6 +129,7 @@ internal static class AgentInstaller
                 service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
             }
 
+            StopInstalledProcesses(executable);
             File.Replace(temp, executable, backup);
             replaced = true;
             SecureExecutable(executable);
@@ -193,6 +195,23 @@ internal static class AgentInstaller
         service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
     }
 
+    public static void EnsureServiceRunning()
+    {
+        using var service = new ServiceController(ServiceName);
+        service.Refresh();
+        if (service.Status == ServiceControllerStatus.Running)
+        {
+            return;
+        }
+
+        if (service.Status != ServiceControllerStatus.Stopped)
+        {
+            throw new InvalidOperationException("Wait for the agent service to finish changing state, then retry.");
+        }
+
+        StartService(service);
+    }
+
     internal static void SecureExecutable(string path)
     {
         var security = new FileSecurity();
@@ -238,6 +257,7 @@ internal static class AgentInstaller
         var expected = $"\"{tray}\" --tray";
         if (File.Exists(tray) && File.Exists(password) && string.Equals(entry, expected, StringComparison.OrdinalIgnoreCase))
         {
+            UpdateTray(tray);
             return;
         }
 
@@ -276,6 +296,120 @@ internal static class AgentInstaller
             }
         }
     }
+
+        private static void UpdateTray(string executable)
+        {
+            if ((File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException("The staff tray executable cannot be a symbolic link.");
+            }
+
+            using var source = typeof(AgentInstaller).Assembly.GetManifestResourceStream("Clm.Rr.Agent.Tray.exe")
+                ?? throw new InvalidOperationException("The staff tray executable is missing from this installer.");
+            var folder = Path.GetDirectoryName(executable)!;
+            var temp = Path.Combine(folder, $".tray-update-{Guid.NewGuid():N}.exe");
+            var backup = Path.Combine(folder, $".tray-backup-{Guid.NewGuid():N}.exe");
+            var replaced = false;
+            try
+            {
+                using (var destination = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    source.CopyTo(destination);
+                }
+
+                StopInstalledProcesses(executable);
+                File.Replace(temp, executable, backup);
+                replaced = true;
+                SecureExecutable(executable);
+                File.Delete(backup);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                if (replaced && File.Exists(backup))
+                {
+                    try
+                    {
+                        File.Replace(backup, executable, null);
+                    }
+                    catch (Exception rollbackEx) when (rollbackEx is IOException or UnauthorizedAccessException)
+                    {
+                        throw new InvalidOperationException(
+                            $"Staff tray update failed: {ex.Message} Recovery also failed: {rollbackEx.Message} Backup: {backup}.", ex);
+                    }
+                }
+
+                throw new InvalidOperationException($"Staff tray update failed: {ex.Message}", ex);
+            }
+            finally
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+        }
+
+        internal static void StopInstalledProcesses(string executable)
+        {
+            var processes = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(executable));
+            try
+            {
+                foreach (var process in processes)
+                {
+                    try
+                    {
+                        var path = process.MainModule?.FileName
+                            ?? throw new InvalidOperationException($"Could not identify process {process.Id}.");
+                        if (!string.Equals(path, executable, StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+
+                        process.Kill();
+                        if (!process.WaitForExit(30000))
+                        {
+                            throw new InvalidOperationException($"Process {process.Id} did not stop.");
+                        }
+                    }
+                    catch (InvalidOperationException) when (process.HasExited)
+                    {
+                    }
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
+                }
+            }
+        }
+
+        public static void RemoveOldComponents()
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CLM-RR Agent");
+            if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException("The agent installation directory cannot be a symbolic link.");
+            }
+
+            const string pattern = @"^\.(?:(?:agent|patron|tray)-(?:update|backup)|tray-setup)-[0-9a-f]{32}\.exe$|^\.patron-task-[0-9a-f]{32}\.xml$";
+            foreach (var file in Directory.EnumerateFiles(folder))
+            {
+                if (!Regex.IsMatch(Path.GetFileName(file), pattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+                {
+                    continue;
+                }
+
+                if ((File.GetAttributes(file) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException($"An old setup file is a symbolic link: {file}");
+                }
+
+                File.Delete(file);
+            }
+        }
 
     private static void RunSc(params string[] args)
     {

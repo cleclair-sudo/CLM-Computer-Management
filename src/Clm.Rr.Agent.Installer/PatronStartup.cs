@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
 using System.Xml;
@@ -23,9 +22,10 @@ internal static class PatronStartup
         }
 
         var existingTask = QueryTask();
+        var replaceTask = false;
         if (existingTask is not null)
         {
-            ValidateTask(existingTask, guest, executable);
+            replaceTask = !ValidateTask(existingTask, guest, executable);
         }
         using var source = typeof(PatronStartup).Assembly.GetManifestResourceStream("Clm.Rr.Patron.exe")
             ?? throw new InvalidOperationException("The patron screen is missing from this installer.");
@@ -39,17 +39,12 @@ internal static class PatronStartup
                 source.CopyTo(output);
             }
 
+            AgentInstaller.StopInstalledProcesses(executable);
             if (File.Exists(executable))
             {
                 if ((File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
                 {
                     throw new InvalidOperationException("The patron executable cannot be a symbolic link.");
-                }
-
-                if (existingTask is null && !FilesMatch(executable, temp))
-                {
-                    throw new InvalidOperationException(
-                        "A different patron screen exists without the expected startup task and was not changed.");
                 }
 
                 AgentInstaller.SecureExecutable(executable);
@@ -61,7 +56,7 @@ internal static class PatronStartup
             }
 
             AgentInstaller.SecureExecutable(executable);
-            if (existingTask is null)
+            if (existingTask is null || replaceTask)
             {
                 var task = BuildTask(guest.Value, executable);
                 using (var output = new FileStream(xmlPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
@@ -74,7 +69,7 @@ internal static class PatronStartup
                     task.Save(writer);
                 }
 
-                RegisterTask(xmlPath);
+                RegisterTask(xmlPath, replaceTask);
             }
 
             if (File.Exists(backup))
@@ -100,13 +95,6 @@ internal static class PatronStartup
                 File.Delete(temp);
             }
         }
-    }
-
-    private static bool FilesMatch(string first, string second)
-    {
-        using var firstStream = File.OpenRead(first);
-        using var secondStream = File.OpenRead(second);
-        return SHA256.HashData(firstStream).SequenceEqual(SHA256.HashData(secondStream));
     }
 
     private static XDocument BuildTask(string sid, string executable)
@@ -153,21 +141,22 @@ internal static class PatronStartup
         }
     }
 
-    private static void ValidateTask(XDocument task, SecurityIdentifier guest, string executable)
+    private static bool ValidateTask(XDocument task, SecurityIdentifier guest, string executable)
     {
         XNamespace ns = "http://schemas.microsoft.com/windows/2004/02/mit/task";
         var triggers = task.Root?.Element(ns + "Triggers")?.Elements().ToArray() ?? [];
         var principals = task.Root?.Element(ns + "Principals")?.Elements().ToArray() ?? [];
         var actions = task.Root?.Element(ns + "Actions")?.Elements().ToArray() ?? [];
+        var runLevel = principals.Length == 1 ? (string?)principals[0].Element(ns + "RunLevel") : null;
         if (triggers.Length != 1 || triggers[0].Name != ns + "LogonTrigger"
             || principals.Length != 1 || actions.Length != 1 || actions[0].Name != ns + "Exec"
-            || !MatchesGuest((string?)triggers[0].Element(ns + "UserId"), guest)
-            || !MatchesGuest((string?)principals[0].Element(ns + "UserId"), guest)
+            || (string?)task.Root?.Element(ns + "RegistrationInfo")?.Element(ns + "Description")
+                != "Starts the CLM patron session controls for the guest account."
             || string.Equals((string?)triggers[0].Element(ns + "Enabled"), "false", StringComparison.OrdinalIgnoreCase)
             || string.Equals((string?)task.Root?.Element(ns + "Settings")?.Element(ns + "Enabled"),
                 "false", StringComparison.OrdinalIgnoreCase)
             || (string?)principals[0].Element(ns + "LogonType") != "InteractiveToken"
-            || (string?)principals[0].Element(ns + "RunLevel") != "LeastPrivilege"
+            || (runLevel is not null && runLevel != "LeastPrivilege")
             || (string?)task.Root?.Element(ns + "Actions")?.Attribute("Context")
                 != (string?)principals[0].Attribute("id")
             || !string.Equals((string?)actions[0].Element(ns + "Command"), executable, StringComparison.OrdinalIgnoreCase)
@@ -175,13 +164,20 @@ internal static class PatronStartup
         {
             throw new InvalidOperationException("The existing patron startup task is unexpected and was not changed.");
         }
+
+        var triggerUser = (string?)triggers[0].Element(ns + "UserId");
+        var principalUser = (string?)principals[0].Element(ns + "UserId");
+        var triggerSid = ResolveSid(triggerUser);
+        var principalSid = ResolveSid(principalUser);
+        return triggerSid is not null && principalSid is not null
+            && triggerSid.Equals(principalSid) && guest.Equals(triggerSid);
     }
 
-    private static bool MatchesGuest(string? value, SecurityIdentifier guest)
+    private static SecurityIdentifier? ResolveSid(string? value)
     {
         if (string.IsNullOrWhiteSpace(value))
         {
-            return false;
+            return null;
         }
 
         try
@@ -189,17 +185,23 @@ internal static class PatronStartup
             var sid = value.StartsWith("S-", StringComparison.OrdinalIgnoreCase)
                 ? new SecurityIdentifier(value)
                 : (SecurityIdentifier)new NTAccount(value).Translate(typeof(SecurityIdentifier));
-            return guest.Equals(sid);
+            return sid;
         }
         catch (Exception ex) when (ex is ArgumentException or IdentityNotMappedException)
         {
-            return false;
+            return null;
         }
     }
 
-    private static void RegisterTask(string xmlPath)
+    private static void RegisterTask(string xmlPath, bool replace)
     {
-        var (code, output, error) = RunScheduler("/Create", "/TN", TaskName, "/XML", xmlPath);
+        var args = new List<string> { "/Create", "/TN", TaskName, "/XML", xmlPath };
+        if (replace)
+        {
+            args.Add("/F");
+        }
+
+        var (code, output, error) = RunScheduler(args.ToArray());
         if (code != 0)
         {
             throw new InvalidOperationException($"{output.Trim()} {error.Trim()}".Trim());

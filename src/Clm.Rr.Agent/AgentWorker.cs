@@ -20,10 +20,6 @@ public sealed class AgentWorker : BackgroundService
             try
             {
                 Log($"The agent stopped unexpectedly: {ex}");
-                if (GuestCredentialStore.IsConfigured)
-                {
-                    PatronCoordinator.SignOutGuests();
-                }
             }
             finally
             {

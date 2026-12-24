@@ -16,14 +16,8 @@ internal sealed class PatronCoordinator : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (!GuestCredentialStore.IsConfigured)
-        {
-            return;
-        }
-
         try
         {
-            GuestCredentialStore.Load();
             using var client = new PatronDashboardClient(AgentConfig.Load());
             dashboard = client;
             var pipe = new PatronPipes(this);
@@ -59,26 +53,8 @@ internal sealed class PatronCoordinator : BackgroundService
         }
         catch (Exception ex)
         {
-            try
-            {
-                AgentWorker.Log($"The patron service stopped unexpectedly: {ex}");
-                SignOutGuests();
-            }
-            finally
-            {
-                Environment.Exit(1);
-            }
+            AgentWorker.Log($"The patron service stopped unexpectedly: {ex}");
         }
-    }
-
-    public override async Task StopAsync(CancellationToken cancellationToken)
-    {
-        if (GuestCredentialStore.IsConfigured)
-        {
-            SignOutGuests();
-        }
-
-        await base.StopAsync(cancellationToken);
     }
 
     internal static void SignOutGuests()
@@ -96,14 +72,14 @@ internal sealed class PatronCoordinator : BackgroundService
         }
     }
 
-    public async Task<string?> SignInAsync(string username, string passcode, int windowsSession,
+    public async Task<PatronResponse> SignInAsync(string username, string passcode, int windowsSession,
         CancellationToken cancellationToken)
     {
         lock (gate)
         {
             if (!ready || busy || active is not null)
             {
-                return null;
+                return new PatronResponse("unavailable", "This computer is not ready for sign-in. Please ask staff for help.", null);
             }
 
             ready = false;
@@ -112,17 +88,11 @@ internal sealed class PatronCoordinator : BackgroundService
 
         try
         {
-            var guest = GuestCredentialStore.Load();
-            if (GuestSessions.Find().Length != 0)
-            {
-                return null;
-            }
-
             var id = Guid.NewGuid();
             var reservation = await dashboard!.ReserveAsync(id, username, passcode, cancellationToken);
             if (reservation is null || reservation.SessionId != id || reservation.State != "reserved")
             {
-                return null;
+                return new PatronResponse("login", "Sign-in was not accepted. Check your username and passcode or ask staff.", null);
             }
 
             var startedAt = clock.GetTimestamp();
@@ -130,17 +100,21 @@ internal sealed class PatronCoordinator : BackgroundService
             if (grant is null || grant.SessionId != id || grant.State != "active"
                 || grant.ExpiresAt is null || grant.DisconnectRequested)
             {
-                return null;
+                return new PatronResponse("login", "The session could not be started. Please ask staff for help.", null);
             }
 
             var lease = PatronSessionLease.Create(id, grant.ServerTime, grant.ExpiresAt.Value,
                 startedAt, clock);
             lock (gate)
             {
-                active = new ActiveSession(lease, windowsSession, clock.GetTimestamp());
+                active = new ActiveSession(lease, windowsSession, clock.GetTimestamp())
+                {
+                    SeenGuest = true
+                };
             }
 
-            return guest.Password;
+            return new PatronResponse("active", null, lease.ServerExpiry,
+                Math.Max(0, lease.Remaining().TotalSeconds));
         }
         finally
         {
@@ -157,7 +131,9 @@ internal sealed class PatronCoordinator : BackgroundService
         {
             if (active is null || active.WindowsSession != windowsSession || active.EndRequested)
             {
-                return new PatronResponse("unavailable", "This computer is not ready for patron sign-in.", null);
+                return ready && active is null
+                    ? new PatronResponse("login", "Enter your library username and passcode.", null)
+                    : new PatronResponse("unavailable", "This computer is not ready for sign-in. Please ask staff for help.", null);
             }
 
             if (action == "end")
@@ -222,7 +198,7 @@ internal sealed class PatronCoordinator : BackgroundService
 
                 foreach (var session in sessions)
                 {
-                    if (current is null || ending || session != current.WindowsSession)
+                    if (current is not null && ending && session == current.WindowsSession)
                     {
                         GuestSessions.LogOff(session);
                     }
@@ -280,32 +256,29 @@ internal sealed class PatronCoordinator : BackgroundService
             var recovered = false;
             try
             {
-                if (GuestSessions.Find().Length == 0)
+                var session = await dashboard!.CurrentAsync(cancellationToken);
+                if (session is not null)
                 {
-                    var session = await dashboard!.CurrentAsync(cancellationToken);
-                    if (session is not null)
-                    {
-                        Guid? candidate;
-                        lock (gate)
-                        {
-                            candidate = unstarted;
-                        }
-
-                        var cancelled = candidate == session.SessionId
-                            && await dashboard.CancelUnstartedAsync(session.SessionId, cancellationToken);
-                        if (!cancelled)
-                        {
-                            await dashboard.FinishAsync(session.SessionId, cancellationToken);
-                        }
-                    }
-
+                    Guid? candidate;
                     lock (gate)
                     {
-                        unstarted = null;
+                        candidate = unstarted;
                     }
 
-                    recovered = true;
+                    var cancelled = candidate == session.SessionId
+                        && await dashboard.CancelUnstartedAsync(session.SessionId, cancellationToken);
+                    if (!cancelled)
+                    {
+                        await dashboard.FinishAsync(session.SessionId, cancellationToken);
+                    }
                 }
+
+                lock (gate)
+                {
+                    unstarted = null;
+                }
+
+                recovered = true;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException
                 or InvalidOperationException or Win32Exception or TaskCanceledException)
