@@ -78,6 +78,8 @@ var names = new SubjectAlternativeNameBuilder();
 names.AddIpAddress(ip);
 serverRequest.CertificateExtensions.Add(names.Build());
 serverRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(serverRequest.PublicKey, false));
+serverRequest.CertificateExtensions.Add(
+    X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
 var serial = RandomNumberGenerator.GetBytes(16);
 serial[0] &= 0x7f;
