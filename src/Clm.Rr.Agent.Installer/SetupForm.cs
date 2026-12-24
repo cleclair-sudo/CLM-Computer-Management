@@ -15,7 +15,7 @@ internal sealed class SetupForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
-        ClientSize = new Size(520, 385);
+        ClientSize = new Size(520, 435);
 
         var layout = new TableLayoutPanel
         {
@@ -34,6 +34,9 @@ internal sealed class SetupForm : Form
         AddField(layout, "Dashboard HTTPS URL", url);
         AddField(layout, "Workstation ID", workstation);
         AddField(layout, "Agent key", key);
+        var trust = new Button { Text = "Install trusted authority...", AutoSize = true, Anchor = AnchorStyles.Left };
+        trust.Click += (_, _) => AuthorityTrustForm.ShowSetup(this);
+        layout.Controls.Add(trust);
         layout.Controls.Add(new Label
         {
             Text = "Create the ID and key in Workstations > Agent setup. Running setup again replaces the connection details.",
