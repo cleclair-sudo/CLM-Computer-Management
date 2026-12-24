@@ -14,22 +14,22 @@ internal sealed class PatronForm : Form
     private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Check connection", AutoSize = true };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
+    private readonly Panel box = new() { Size = new Size(330, 310), BackColor = SystemColors.Control };
     private TimeSpan? remainingAtUpdate;
     private long updatedAt;
     private int refreshSeconds;
     private bool busy;
     private bool ending;
+    private bool showingDesktop;
 
     public PatronForm()
     {
         Text = "Library computer";
-        FormBorderStyle = FormBorderStyle.FixedToolWindow;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
         ControlBox = false;
-        Size = new Size(330, 310);
-        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
-        Location = new Point(area.Right - Width, area.Top);
+        ShowInTaskbar = false;
+        BackColor = Color.Black;
 
         var layout = new TableLayoutPanel
         {
@@ -49,7 +49,10 @@ internal sealed class PatronForm : Form
         var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
         buttons.Controls.AddRange([end, refresh]);
         layout.Controls.Add(buttons);
-        Controls.Add(layout);
+        box.Controls.Add(layout);
+        Controls.Add(box);
+        ShowLoginScreen();
+        Resize += (_, _) => CenterBox();
 
         end.Click += async (_, _) => await EndAsync();
         refresh.Click += async (_, _) => await RefreshAsync();
@@ -140,6 +143,7 @@ internal sealed class PatronForm : Form
         if (response.State == "active" && response.RemainingSeconds is >= 0)
         {
             login.Visible = false;
+            ShowSessionControls();
             remainingAtUpdate = TimeSpan.FromSeconds(response.RemainingSeconds.Value);
             updatedAt = Stopwatch.GetTimestamp();
             end.Enabled = true;
@@ -150,9 +154,46 @@ internal sealed class PatronForm : Form
 
         remainingAtUpdate = null;
         login.Visible = true;
+        ShowLoginScreen();
         remaining.Text = "";
         end.Enabled = false;
         message.Text = response.Message ?? "The session is unavailable. Please ask staff for help.";
+    }
+
+    private void ShowLoginScreen()
+    {
+        showingDesktop = false;
+        box.Dock = DockStyle.None;
+        box.Size = new Size(330, 310);
+        FormBorderStyle = FormBorderStyle.None;
+        Bounds = SystemInformation.VirtualScreen;
+        CenterBox();
+    }
+
+    private void ShowSessionControls()
+    {
+        if (showingDesktop)
+        {
+            return;
+        }
+
+        showingDesktop = true;
+        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        Size = new Size(330, 310);
+        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
+        Location = new Point(area.Right - Width, area.Top);
+        box.Dock = DockStyle.Fill;
+    }
+
+    private void CenterBox()
+    {
+        if (!showingDesktop)
+        {
+            var screen = Screen.PrimaryScreen?.Bounds ?? SystemInformation.VirtualScreen;
+            box.Location = new Point(
+                screen.Left - Left + (screen.Width - box.Width) / 2,
+                screen.Top - Top + (screen.Height - box.Height) / 2);
+        }
     }
 
     private void UpdateRemaining()
