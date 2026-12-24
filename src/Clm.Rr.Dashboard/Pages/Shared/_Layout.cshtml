@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@ViewData["Title"] - CLM-RR</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <a class="brand" asp-page="/Index"><span class="brand-mark">C</span> CLM-RR</a>
+            @if (User.Identity?.IsAuthenticated == true)
+            {
+                <nav aria-label="Main navigation">
+                    <a asp-page="/Index">Overview</a>
+                    <a asp-page="/Workstations">Workstations</a>
+                    <a asp-page="/PublicLogins">Public Logins</a>
+                    <a asp-page="/Reports">Reports</a>
+                    <a asp-page="/Setup">Setup &amp; Settings</a>
+                    <a asp-page="/ChangePassword">Password</a>
+                </nav>
+                <form method="post" asp-page="/Logout">
+                    <button class="button button-quiet" type="submit">Sign out</button>
+                </form>
+            }
+        </div>
+    </header>
+    <main class="container">
+        @RenderBody()
+    </main>
+    <footer class="footer">CLM-RR &middot; Local library dashboard</footer>
+</body>
+</html>

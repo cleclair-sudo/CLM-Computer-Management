@@ -1,0 +1,88 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = "Overview";
+    var names = Model.Data.Workstations.ToDictionary(item => item.Id, item => item.Name);
+    var open = Model.Data.Sessions.Where(item => item.EndedAt is null).OrderByDescending(item => item.StartedAt).ToArray();
+    var total = Model.Data.Sessions.Sum(item => (decimal)item.PrintChargeCents) / 100m;
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">LIBRARY WORKSTATIONS</div>
+        <h1>Overview</h1>
+        <p>Keep track of workstation and printing records in one place.</p>
+    </div>
+    <a class="button button-primary" asp-page="/Workstations">Manage workstations</a>
+</div>
+<div class="notice notice-info">
+    <strong>Dashboard only.</strong> Records are entered by staff. Computers are not connected or controlled yet.
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="stats" aria-label="Summary">
+    <div class="card stat">
+        <div class="stat-label">Workstations</div>
+        <div class="stat-value">@Model.Data.Workstations.Length</div>
+        <div class="stat-note">Added to the dashboard</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-label">Open manual records</div>
+        <div class="stat-value">@open.Length</div>
+        <div class="stat-note">Not live computer status</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-label">Recorded print charges</div>
+        <div class="stat-value">$@total.ToString("F2", CultureInfo.InvariantCulture)</div>
+        <div class="stat-note">Entered or calculated by staff</div>
+    </div>
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Open manual records</h2>
+            <p>These records do not start or end Windows sessions.</p>
+        </div>
+        <a asp-page="/Reports">View reports</a>
+    </div>
+    @if (open.Length == 0)
+    {
+        <div class="empty">No open records. Add a workstation to get started.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Record started</th>
+                        <th>Pages</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var session in open)
+                    {
+                        <tr>
+                            <td><strong>@names[session.WorkstationId]</strong></td>
+                            <td>@session.StartedAt.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</td>
+                            <td>@session.PrintedPages</td>
+                            <td>
+                                <form method="post" asp-page-handler="Close">
+                                    <input type="hidden" name="sessionId" value="@session.Id" />
+                                    <button class="button button-small" type="submit">Close record</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

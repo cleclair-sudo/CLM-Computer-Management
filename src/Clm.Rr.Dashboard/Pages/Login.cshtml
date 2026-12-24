@@ -1,0 +1,22 @@
+@page
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+<section class="auth-card">
+    <div class="eyebrow">STAFF ACCESS</div>
+    <h1>Welcome back</h1>
+    <p>Sign in to manage your library's workstation records.</p>
+    @if (Model.Error is not null)
+    {
+        <div class="notice notice-error" role="alert">@Model.Error</div>
+    }
+    <form method="post" class="stack">
+        <label asp-for="Username">Username</label>
+        <input asp-for="Username" autocomplete="username" required autofocus />
+        <label asp-for="Password">Password</label>
+        <input asp-for="Password" type="password" autocomplete="current-password" required />
+        <button class="button button-primary" type="submit">Sign in</button>
+    </form>
+    <p class="hint">First setup uses admin / admin from the computer hosting the dashboard.</p>
+</section>

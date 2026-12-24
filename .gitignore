@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+build/
+build-*/
+publish-dashboard/
+.env
+.env.*
+*.pfx
+*.p12
+*.key

@@ -1,0 +1,25 @@
+[Unit]
+Description=CLM-RR dashboard
+After=network.target
+
+[Service]
+Type=simple
+User=clmrr
+Group=clmrr
+WorkingDirectory=/opt/clm-rr/dashboard
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5080
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=CLMRR_DATA_DIR=/var/lib/clm-rr
+Environment=DOTNET_EnableDiagnostics=0
+ExecStart=/usr/bin/dotnet /opt/clm-rr/dashboard/Clm.Rr.Dashboard.dll
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/clm-rr
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

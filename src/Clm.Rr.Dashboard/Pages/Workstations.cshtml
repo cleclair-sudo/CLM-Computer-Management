@@ -1,0 +1,86 @@
+@page
+@model WorkstationsModel
+@{
+    ViewData["Title"] = "Workstations";
+    var openIds = Model.Data.Sessions.Where(item => item.EndedAt is null)
+        .Select(item => item.WorkstationId).ToHashSet();
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">DEVICE DIRECTORY</div>
+        <h1>Workstations</h1>
+        <p>Add the computers you want to keep records for.</p>
+    </div>
+</div>
+<div class="notice notice-info">
+    The agent can report connectivity, but cannot control computers yet. Starting a manual record
+    does not sign in a patron or start a timer. Disconnect will become available with workstation controls.
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="card">
+    <h2>Add a workstation</h2>
+    <form method="post" asp-page-handler="Add" class="inline-form">
+        <div class="field-grow">
+            <label for="name">Workstation name</label>
+            <input id="name" name="name" maxlength="80" placeholder="e.g. Public PC 01" required />
+        </div>
+        <button class="button button-primary" type="submit">Add workstation</button>
+    </form>
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Workstation directory</h2>
+            <p>Names are used in your manual reports.</p>
+        </div>
+        <span class="badge">@Model.Data.Workstations.Length total</span>
+    </div>
+    @if (Model.Data.Workstations.Length == 0)
+    {
+        <div class="empty">No workstations added yet.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Connection</th>
+                        <th>Manual record</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name))
+                    {
+                        <tr>
+                            <td><strong>@workstation.Name</strong></td>
+                            <td><span class="badge">@(Model.IsOnline(workstation.Id) ? "Online" : "Not connected")</span></td>
+                            <td>@(openIds.Contains(workstation.Id) ? "Open" : "None")</td>
+                            <td>
+                                @if (!openIds.Contains(workstation.Id))
+                                {
+                                    <form method="post" asp-page-handler="Start">
+                                        <input type="hidden" name="workstationId" value="@workstation.Id" />
+                                        <button class="button button-small" type="submit">Open manual record</button>
+                                    </form>
+                                }
+                                <button class="button button-small" type="button" disabled
+                                        title="Available when a workstation agent is connected">Disconnect</button>
+                                <a class="button button-small" asp-page="/AgentSetup" asp-route-id="@workstation.Id">Agent setup</a>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

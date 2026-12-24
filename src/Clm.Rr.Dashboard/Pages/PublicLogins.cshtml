@@ -1,0 +1,100 @@
+@page
+@model PublicLoginsModel
+@{
+    ViewData["Title"] = "Public Logins";
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">PATRON ACCESS</div>
+        <h1>Public Logins</h1>
+        <p>Find a card by username and manage its print credit.</p>
+    </div>
+</div>
+<div class="notice notice-info">
+    Public logins cannot sign into workstations yet. Daily reuse and automatic credit resets are
+    not active. Staff can add cards in Setup &amp; Settings.
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="card">
+    <h2>Find a public login</h2>
+    <form method="get" class="inline-form">
+        <div class="field-grow">
+            <label asp-for="Username">Username</label>
+            <input asp-for="Username" maxlength="64" required />
+        </div>
+        <button class="button button-primary" type="submit">Search</button>
+    </form>
+</section>
+@if (Model.Searched && Model.Login is null)
+{
+    <div class="notice notice-error" role="alert">No public login was found for that username.</div>
+}
+@if (Model.Login is not null)
+{
+    <section class="card">
+        <h2>@Model.Login.Username</h2>
+        <p>
+            Status: @(Model.Login.Enabled ? "Enabled" : "Disabled") &middot;
+            Print credit: $@((Model.Login.PrintCreditCents / 100m).ToString("F2", CultureInfo.InvariantCulture))
+        </p>
+        <form method="post" asp-page-handler="Add" class="inline-form">
+            <input type="hidden" name="operationId" value="@Guid.NewGuid()" />
+            <input type="hidden" name="loginId" value="@Model.Login.Id" />
+            <input type="hidden" name="Username" value="@Model.Login.Username" />
+            <div>
+                <label for="add-amount">Add credit ($)</label>
+                <input id="add-amount" name="amount" type="number" min="0.01" step="0.01" required />
+            </div>
+            <button class="button button-primary" type="submit">Add credit</button>
+        </form>
+        <form method="post" asp-page-handler="Charge" class="inline-form">
+            <input type="hidden" name="operationId" value="@Guid.NewGuid()" />
+            <input type="hidden" name="loginId" value="@Model.Login.Id" />
+            <input type="hidden" name="Username" value="@Model.Login.Username" />
+            <div>
+                <label for="charge-amount">Print charge ($)</label>
+                <input id="charge-amount" name="amount" type="number" min="0.01" step="0.01" required />
+            </div>
+            <button class="button" type="submit">Record charge</button>
+        </form>
+        <p class="hint">A charge cannot exceed the available credit. Payments are handled outside this system.</p>
+    </section>
+    <section class="card">
+        <h2>Credit history</h2>
+        @if (Model.Entries.Length == 0)
+        {
+            <div class="empty">No credit activity yet.</div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Time</th>
+                            <th>Action</th>
+                            <th>Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var entry in Model.Entries)
+                        {
+                            <tr>
+                                <td>@entry.Time.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</td>
+                                <td>@entry.Action</td>
+                                <td>$@((entry.AmountCents / 100m).ToString("F2", CultureInfo.InvariantCulture))</td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+}

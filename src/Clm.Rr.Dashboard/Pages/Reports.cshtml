@@ -1,0 +1,186 @@
+@page
+@model ReportsModel
+@{
+    ViewData["Title"] = "Reports";
+    var names = Model.Data.Workstations.ToDictionary(item => item.Id, item => item.Name);
+    var sessions = Model.Sessions;
+    var total = sessions.Sum(item => (decimal)item.PrintChargeCents) / 100m;
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">SESSION HISTORY</div>
+        <h1>Reports</h1>
+        <p>Review manually recorded sessions and printing charges.</p>
+    </div>
+</div>
+<div class="notice notice-info">
+    Enter the page count to calculate $0.30 per page, or enter a charge directly.
+    Clear the manual charge and save to return to the page calculation. No payments are processed.
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="card">
+    <h2>Choose a period</h2>
+    <p>Counts include sessions active at any time on the selected dates, in the server's local time zone.</p>
+    <form method="get" class="inline-form">
+        <div>
+            <label asp-for="From">From</label>
+            <input asp-for="From" type="date" />
+        </div>
+        <div>
+            <label asp-for="To">Through</label>
+            <input asp-for="To" type="date" />
+        </div>
+        <div class="field-grow">
+            <label asp-for="WorkstationId">Workstation</label>
+            <select asp-for="WorkstationId">
+                <option value="">All workstations</option>
+                @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name))
+                {
+                    <option value="@workstation.Id">@workstation.Name</option>
+                }
+            </select>
+        </div>
+        <button class="button button-primary" type="submit">Show report</button>
+        <a class="button" asp-page="/Reports">Clear</a>
+    </form>
+</section>
+@if (Model.FilterError is not null)
+{
+    <div class="notice notice-error" role="alert">@Model.FilterError</div>
+}
+else
+{
+<section class="stats" aria-label="Report totals">
+    <div class="card stat">
+        <div class="stat-label">Sessions, all workstations</div>
+        <div class="stat-value">@Model.PeriodSessions.Length</div>
+        <div class="stat-note">For the selected dates</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-label">Sessions shown</div>
+        <div class="stat-value">@sessions.Length</div>
+        <div class="stat-note">For the selected workstation</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-label">Pages recorded</div>
+        <div class="stat-value">@sessions.Sum(item => (long)item.PrintedPages)</div>
+        <div class="stat-note">Entered by staff</div>
+    </div>
+    <div class="card stat">
+        <div class="stat-label">Total print charges</div>
+        <div class="stat-value">$@total.ToString("F2", CultureInfo.InvariantCulture)</div>
+        <div class="stat-note">Not a payment total</div>
+    </div>
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Sessions by workstation</h2>
+            <p>Counts for all workstations during the selected dates.</p>
+        </div>
+    </div>
+    @if (Model.Data.Workstations.Length == 0)
+    {
+        <div class="empty">No workstations added yet.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Sessions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name))
+                    {
+                        <tr>
+                            <td>@workstation.Name</td>
+                            <td>@Model.PeriodSessions.Count(item => item.WorkstationId == workstation.Id)</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Session records</h2>
+            <p>Times are shown in the server's local time zone. Printing totals include each matching record's full charge.</p>
+        </div>
+    </div>
+    @if (sessions.Length == 0)
+    {
+        <div class="empty">No session records yet.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Started</th>
+                        <th>Ended</th>
+                        <th>Pages</th>
+                        <th>Charge</th>
+                        <th>Manual charge</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var session in sessions)
+                    {
+                        var charge = (session.PrintChargeCents / 100m).ToString("F2", CultureInfo.InvariantCulture);
+                        var manualCharge = session.ManualChargeCents.HasValue
+                            ? (session.ManualChargeCents.Value / 100m).ToString("F2", CultureInfo.InvariantCulture)
+                            : "";
+                        <tr>
+                            <td><strong>@names[session.WorkstationId]</strong></td>
+                            <td>@session.StartedAt.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</td>
+                            <td>@(session.EndedAt?.ToLocalTime().ToString("MMM d, yyyy h:mm tt") ?? "Open")</td>
+                            <td>
+                                <form id="pages-@session.Id" method="post" asp-page-handler="Pages">
+                                    <input type="hidden" name="sessionId" value="@session.Id" />
+                                    <input type="hidden" name="From" value="@Model.From" />
+                                    <input type="hidden" name="To" value="@Model.To" />
+                                    <input type="hidden" name="WorkstationId" value="@Model.WorkstationId" />
+                                    <input aria-label="Total printed pages for @names[session.WorkstationId]" class="page-count"
+                                           type="number" name="pages" min="0" max="2147483647" value="@session.PrintedPages" required />
+                                </form>
+                            </td>
+                            <td>
+                                $@charge
+                                <button class="button button-small" type="submit" form="pages-@session.Id">Save pages</button>
+                            </td>
+                            <td>
+                                <form method="post" asp-page-handler="Charge" class="charge-form">
+                                    <input type="hidden" name="sessionId" value="@session.Id" />
+                                    <input type="hidden" name="From" value="@Model.From" />
+                                    <input type="hidden" name="To" value="@Model.To" />
+                                    <input type="hidden" name="WorkstationId" value="@Model.WorkstationId" />
+                                    <input aria-label="Manual charge for @names[session.WorkstationId]" class="page-count"
+                                           type="number" name="amount" min="0" step="0.01"
+                                           value="@manualCharge"
+                                           placeholder="Auto" />
+                                    <button class="button button-small" type="submit">Save</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+}

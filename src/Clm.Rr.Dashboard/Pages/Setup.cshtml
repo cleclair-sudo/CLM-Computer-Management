@@ -1,0 +1,251 @@
+@page
+@model SetupModel
+@{
+    ViewData["Title"] = "Setup & Settings";
+    var days = new[]
+    {
+        DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
+        DayOfWeek.Friday, DayOfWeek.Saturday, DayOfWeek.Sunday
+    };
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">DASHBOARD CONFIGURATION</div>
+        <h1>Setup &amp; Settings</h1>
+        <p>Set regular library hours and exceptions for specific dates.</p>
+    </div>
+</div>
+<div class="notice notice-info">
+    These hours are saved but are not enforced on computers yet. Workstation controls and public logins
+    require the agent, which has not been built. Logoff will remain available outside open hours.
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="card">
+    <h2>Public login defaults</h2>
+    <p>
+        These settings will apply when public logins are implemented. Each login's credit will reset
+        to the starting amount when it becomes available again on the next open day.
+    </p>
+    <form method="post" asp-page-handler="LoginDefaults" class="inline-form">
+        <div>
+            <label for="session-minutes">Session length (minutes)</label>
+            <input id="session-minutes" name="minutes" type="number" min="1"
+                   value="@Model.DefaultSessionMinutes" required />
+        </div>
+        <div>
+            <label for="print-credit">Starting print credit ($)</label>
+            <input id="print-credit" name="credit" type="number" min="0" step="0.01"
+                   value="@((Model.DefaultPrintCreditCents / 100m).ToString("F2", CultureInfo.InvariantCulture))" required />
+        </div>
+        <button class="button button-primary" type="submit">Save defaults</button>
+    </form>
+</section>
+<section class="card">
+    <h2>Public login cards</h2>
+    <p>
+        Add the username and six-digit passcode printed on each card. Passcodes cannot be viewed
+        after they are saved. These logins cannot sign into workstations yet.
+    </p>
+    <form method="post" asp-page-handler="AddPublicLogin" class="inline-form">
+        <div class="field-grow">
+            <label for="public-username">Username</label>
+            <input id="public-username" name="username" maxlength="64" required autocomplete="off" />
+        </div>
+        <div>
+            <label for="public-passcode">Six-digit passcode</label>
+            <input id="public-passcode" name="passcode" type="password" inputmode="numeric"
+                   pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="new-password" />
+        </div>
+        <button class="button button-primary" type="submit">Add login</button>
+    </form>
+    @if (Model.PublicLogins.Length == 0)
+    {
+        <div class="empty">No public logins added yet.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Status</th>
+                        <th>Change passcode</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var login in Model.PublicLogins.OrderBy(item => item.Username))
+                    {
+                        <tr>
+                            <td>@login.Username</td>
+                            <td>@(login.Enabled ? "Enabled" : "Disabled")</td>
+                            <td>
+                                <form method="post" asp-page-handler="PublicPasscode" class="charge-form">
+                                    <input type="hidden" name="loginId" value="@login.Id" />
+                                    <input aria-label="New passcode for @login.Username" class="page-count"
+                                           name="passcode" type="password" inputmode="numeric" pattern="[0-9]{6}"
+                                           minlength="6" maxlength="6" required autocomplete="new-password" />
+                                    <button class="button button-small" type="submit">Change</button>
+                                </form>
+                            </td>
+                            <td>
+                                <form method="post" asp-page-handler="PublicStatus">
+                                    <input type="hidden" name="loginId" value="@login.Id" />
+                                    <input type="hidden" name="enabled" value="@(!login.Enabled)" />
+                                    <button class="button button-small" type="submit">@(login.Enabled ? "Disable" : "Enable")</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Weekly open hours</h2>
+            <p>
+                Times use the server's local time zone (@TimeZoneInfo.Local.Id).
+                Hours must start and end on the same day.
+            </p>
+        </div>
+        @if (Model.Hours is null)
+        {
+            <span class="badge">Not configured</span>
+        }
+        else
+        {
+            <span class="badge">@(Model.Hours.IsOpen(DateTimeOffset.Now) ? "Open now" : "Closed now")</span>
+        }
+    </div>
+    <form method="post" asp-page-handler="Weekly">
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Day</th>
+                        <th>Status</th>
+                        <th>Opens</th>
+                        <th>Closes</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @for (var i = 0; i < days.Length; i++)
+                    {
+                        var day = Model.Weekly.Single(item => item.Day == days[i]);
+                        <tr>
+                            <td>
+                                <strong>@days[i]</strong>
+                                <input type="hidden" name="days[@i].Day" value="@days[i]" />
+                            </td>
+                            <td>
+                                <select name="days[@i].Closed" aria-label="Status for @days[i]">
+                                    <option value="false" selected="@(!day.Window.Closed)">Open</option>
+                                    <option value="true" selected="@day.Window.Closed">Closed</option>
+                                </select>
+                            </td>
+                            <td>
+                                <input type="time" name="days[@i].Opens" aria-label="Opening time for @days[i]"
+                                       value="@day.Window.Opens.ToString("HH:mm", CultureInfo.InvariantCulture)" />
+                            </td>
+                            <td>
+                                <input type="time" name="days[@i].Closes" aria-label="Closing time for @days[i]"
+                                       value="@day.Window.Closes.ToString("HH:mm", CultureInfo.InvariantCulture)" />
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+        <button class="button button-primary" type="submit">Save weekly hours</button>
+    </form>
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Special hours</h2>
+            <p>Override the weekly schedule for a specific date, including days when the library is closed.</p>
+        </div>
+    </div>
+    @if (Model.Hours is null)
+    {
+        <p>Save weekly hours before adding special hours.</p>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="Special" class="inline-form">
+            <div class="field-grow">
+                <label for="special-date">Date</label>
+                <input id="special-date" name="date" type="date" required />
+            </div>
+            <div>
+                <label for="special-status">Status</label>
+                <select id="special-status" name="closed">
+                    <option value="false">Open</option>
+                    <option value="true">Closed</option>
+                </select>
+            </div>
+            <div>
+                <label for="special-opens">Opens</label>
+                <input id="special-opens" name="opens" type="time" value="09:00" />
+            </div>
+            <div>
+                <label for="special-closes">Closes</label>
+                <input id="special-closes" name="closes" type="time" value="17:00" />
+            </div>
+            <button class="button button-primary" type="submit">Save date</button>
+        </form>
+        @if (Model.Hours.Special.Length == 0)
+        {
+            <div class="empty">No special hours added.</div>
+        }
+        else
+        {
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Hours</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var special in Model.Hours.Special)
+                        {
+                            <tr>
+                                <td>@special.Date.ToString("MMM d, yyyy", CultureInfo.CurrentCulture)</td>
+                                <td>
+                                    @if (special.Window.Closed)
+                                    {
+                                        <span>Closed</span>
+                                    }
+                                    else
+                                    {
+                                        <span>@special.Window.Opens.ToString("h:mm tt") - @special.Window.Closes.ToString("h:mm tt")</span>
+                                    }
+                                </td>
+                                <td>
+                                    <form method="post" asp-page-handler="Remove">
+                                        <input type="hidden" name="date" value="@special.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
+                                        <button class="button button-small" type="submit">Remove</button>
+                                    </form>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    }
+</section>

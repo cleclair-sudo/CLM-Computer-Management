@@ -1,0 +1,36 @@
+@page
+@model AgentSetupModel
+@{
+    ViewData["Title"] = "Workstation agent";
+}
+<div class="page-heading">
+    <div>
+        <h1>Agent setup: @Model.Workstation!.Name</h1>
+        <p>Each workstation needs its own credential.</p>
+    </div>
+</div>
+<div class="notice notice-info">
+    The agent currently reports connectivity only. It cannot create logins, enforce session limits,
+    disconnect patrons, or clean profiles yet.
+</div>
+@if (Model.Key is null)
+{
+    <section class="card">
+        <p>Generating a new key immediately disables any previous agent key for this workstation.</p>
+        <form method="post" asp-route-id="@Model.Id">
+            <button class="button button-primary" type="submit">Generate agent key</button>
+        </form>
+    </section>
+}
+else
+{
+    <section class="card">
+        <p>Enter these values during agent setup. The key is shown only once; treat it like a password.</p>
+        <label>Workstation ID</label>
+        <code>@Model.Id</code>
+        <label>Agent key</label>
+        <code class="agent-key">@Model.Key</code>
+        <p class="hint">The dashboard must be reached through HTTPS with a certificate trusted by Windows.</p>
+    </section>
+}
+<p><a asp-page="/Workstations">Back to workstations</a></p>
