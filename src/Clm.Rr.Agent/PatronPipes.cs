@@ -41,6 +41,9 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             try
             {
+                var header = new byte[4];
+                // Windows captures the client's security context when pipe data is read.
+                await pipe.ReadExactlyAsync(header, timeout.Token);
                 var session = ClientSession(pipe);
                 SecurityIdentifier? client = null;
                 pipe.RunAsClient(() =>
@@ -53,8 +56,6 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                     throw new UnauthorizedAccessException("The pipe client is not the guest account.");
                 }
 
-                var header = new byte[4];
-                await pipe.ReadExactlyAsync(header, timeout.Token);
                 var length = BinaryPrimitives.ReadInt32LittleEndian(header);
                 if (length is < 1 or > PatronProtocol.MaxMessageBytes)
                 {
