@@ -156,19 +156,27 @@ recovery have not been validated.
    certificate must include that IP address and chain to a certificate
    authority trusted by the Windows workstation. Do not disable certificate
    validation or use plain HTTP.
-2. In **Workstations**, choose **Agent setup** for the computer and generate
+2. Verify and install the public authority certificate on the workstation as
+   described under **Trust the authority on Windows** below.
+3. In **Workstations**, choose **Agent setup** for the computer and generate
    its key. Generating a new key disables the previous one. The key is shown
    only once and must be kept private.
-3. Build or publish `src\Clm.Rr.Agent` for Windows. Run the resulting agent
+4. Build or publish `src\Clm.Rr.Agent` for Windows. Run the resulting agent
    with the `setup` argument from an elevated administrator terminal. Enter
    the HTTPS server URL, workstation ID, and key when prompted. The agent
    saves its configuration using Windows machine data protection and limits
    access to administrators and the system account.
-4. Run the agent without arguments to report connectivity, or register it as
+5. Run the agent without arguments to report connectivity, or register it as
    a Windows service using the instructions below. Diagnostic errors are
    written to `C:\ProgramData\CLM-RR-Agent\agent.log`.
 
 ### Start the agent with Windows
+
+The [GitHub Releases](https://github.com/cleclair-sudo/CLM-Computer-Management/releases)
+page contains the self-contained Windows x64 installer when a release is
+available. It is unsigned, so Windows may display a publisher warning.
+Trust the verified public authority on the workstation before installing
+or configuring the agent, as described below.
 
 To create the standalone installer, use a Windows computer with the .NET 10 SDK.
 Run these commands from the project directory:
@@ -255,7 +263,13 @@ Keep `authority-private.pfx` encrypted, private, and preferably offline; do
 not copy it to workstations. Back it up securely. `server.pfx` is the server
 certificate, and `authority.cer` is the public trust certificate. The server
 certificate expires after one year; changing the IP also requires a new
-certificate and updated workstation trust.
+server certificate. If the authority changes, update workstation trust too.
+
+New server certificates include an authority key identifier for strict TLS
+clients. This change does not alter certificates already issued. If an older
+server certificate is rejected for a missing authority key identifier, replace
+it with a compatible certificate signed by the trusted authority, or generate
+a new authority and server certificate and distribute the new authority.
 
 For direct HTTPS with Kestrel, configure `ASPNETCORE_URLS` with both
 `http://127.0.0.1:5080` and `https://0.0.0.0:5443`, and configure
@@ -264,11 +278,47 @@ For direct HTTPS with Kestrel, configure `ASPNETCORE_URLS` with both
 Keep the password in a restricted service configuration, not source code or
 shell history. Allow the HTTPS port only on the library network.
 
-Before trusting `authority.cer` on a workstation or staff computer, verify
-its SHA-256 fingerprint against the value displayed by the utility using a
-separate trusted channel. Installing an authority into the Windows machine
-trust store affects other software too; a Windows administrator must make
-that decision. The tool does not install certificates or change trust.
+### Trust the authority on Windows
+
+The certificate utility does not install trust. A Windows administrator must
+decide whether to trust the authority: installing a root certificate affects
+all users and applications on that computer, not just CLM-RR.
+
+1. Copy only `authority.cer` and `deploy\Trust-ClmAuthority.ps1` to the
+   workstation. Never copy `authority-private.pfx`, `server.pfx`, or their
+   passwords to clients.
+2. Obtain the authority's SHA-256 fingerprint separately through a trusted
+   channel. Use the fingerprint printed when the authority was created. To
+   display it again on the server:
+
+   ```sh
+   openssl x509 -inform DER -in /private/new-clm-certs/authority.cer -noout -fingerprint -sha256
+   ```
+
+3. In an elevated Windows PowerShell window, run the script from its copied
+   location, substituting the verified fingerprint and certificate path:
+
+   ```powershell
+   .\Trust-ClmAuthority.ps1 -CertificatePath 'C:\secure\authority.cer' -ExpectedSha256 'PASTE_VERIFIED_SHA256_FINGERPRINT'
+   ```
+
+   Review and confirm the machine-wide trust prompt. The script rejects a
+   mismatched fingerprint, private key, non-CA certificate, or expired
+   authority; it installs the verified public certificate into the local
+   machine trusted root store. The agent runs as LocalSystem, so trusting
+   only the current Windows user is not sufficient.
+4. Use the exact IP address included in the server certificate in the agent
+   URL, including port `5443` if configured. An untrusted authority, expired
+   certificate, IP mismatch, or unreachable server will still cause a
+   connection failure. Check `C:\ProgramData\CLM-RR-Agent\agent.log` and the
+   certificate chain and firewall rather than bypassing validation.
+
+For managed domain computers, administrators can instead distribute the
+verified public authority to the computer trusted root store using
+[Group Policy](https://learn.microsoft.com/en-us/windows-server/identity/ad-cs/distribute-certificates-group-policy).
+If the authority changes, verify and deploy the replacement before switching
+the server certificate; remove an old authority only after it is no longer
+needed. Avoid trusting an authority whose private key may be compromised.
 
 ## Data and network access
 
