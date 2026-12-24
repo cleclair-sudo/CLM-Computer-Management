@@ -51,4 +51,53 @@ public sealed class WorkstationsModel(DashboardStore store, AgentStatus status) 
 
         return RedirectToPage();
     }
+
+    public IActionResult OnPostDisconnect(Guid sessionId)
+    {
+        try
+        {
+            store.RequestPatronDisconnect(sessionId);
+            TempData["Message"] = "Disconnect requested. The workstation must receive the request before it signs out.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostExtend(Guid sessionId, Guid operationId, int? minutes)
+    {
+        if (!ModelState.IsValid || minutes is null || minutes <= 0)
+        {
+            TempData["Error"] = "Enter a positive number of minutes.";
+            return RedirectToPage();
+        }
+
+        try
+        {
+            var data = store.GetSnapshot();
+            var session = data.PatronSessions?.FirstOrDefault(item => item.Id == sessionId)
+                ?? throw new InvalidOperationException("Patron session not found.");
+            var hash = data.AgentCredentials?.FirstOrDefault(item => item.WorkstationId == session.WorkstationId)?.KeyHash;
+            if (!status.IsOnline(session.WorkstationId, hash))
+            {
+                throw new InvalidOperationException("The workstation is offline; extensions are unavailable.");
+            }
+
+            store.RequestPatronExtension(sessionId, operationId, minutes.Value);
+            TempData["Message"] = "Extension requested. It takes effect only when the workstation checks in.";
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+        catch (InvalidOperationException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
 }

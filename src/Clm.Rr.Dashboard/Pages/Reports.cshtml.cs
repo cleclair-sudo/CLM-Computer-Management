@@ -18,6 +18,8 @@ public sealed class ReportsModel(DashboardStore store) : PageModel
     public DashboardData Data { get; private set; } = null!;
     public ManualSession[] PeriodSessions { get; private set; } = [];
     public ManualSession[] Sessions { get; private set; } = [];
+    public PatronSession[] PeriodPatronSessions { get; private set; } = [];
+    public PatronSession[] PatronSessions { get; private set; } = [];
     public string? FilterError { get; private set; }
 
     public void OnGet()
@@ -63,6 +65,15 @@ public sealed class ReportsModel(DashboardStore store) : PageModel
             Sessions = workstation is null
                 ? PeriodSessions
                 : PeriodSessions.Where(item => item.WorkstationId == workstation).ToArray();
+            PeriodPatronSessions = (Data.PatronSessions ?? [])
+                .Where(item => item.StartedAt is not null
+                    && (end is null || item.StartedAt < end)
+                    && (start is null || (item.EndedAt ?? now) > start))
+                .OrderByDescending(item => item.StartedAt)
+                .ToArray();
+            PatronSessions = workstation is null
+                ? PeriodPatronSessions
+                : PeriodPatronSessions.Where(item => item.WorkstationId == workstation).ToArray();
         }
         catch (ArgumentException ex)
         {

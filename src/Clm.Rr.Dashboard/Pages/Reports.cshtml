@@ -10,7 +10,7 @@
     <div>
         <div class="eyebrow">SESSION HISTORY</div>
         <h1>Reports</h1>
-        <p>Review manually recorded sessions and printing charges.</p>
+        <p>Review patron sessions, manual records, and printing charges.</p>
     </div>
 </div>
 <div class="notice notice-info">
@@ -60,13 +60,13 @@ else
 <section class="stats" aria-label="Report totals">
     <div class="card stat">
         <div class="stat-label">Sessions, all workstations</div>
-        <div class="stat-value">@Model.PeriodSessions.Length</div>
-        <div class="stat-note">For the selected dates</div>
+        <div class="stat-value">@(Model.PeriodSessions.Length + Model.PeriodPatronSessions.Length)</div>
+        <div class="stat-note">Patron sessions and manual records</div>
     </div>
     <div class="card stat">
         <div class="stat-label">Sessions shown</div>
-        <div class="stat-value">@sessions.Length</div>
-        <div class="stat-note">For the selected workstation</div>
+        <div class="stat-value">@(sessions.Length + Model.PatronSessions.Length)</div>
+        <div class="stat-note">Patron sessions and manual records</div>
     </div>
     <div class="card stat">
         <div class="stat-label">Pages recorded</div>
@@ -105,7 +105,8 @@ else
                     {
                         <tr>
                             <td>@workstation.Name</td>
-                            <td>@Model.PeriodSessions.Count(item => item.WorkstationId == workstation.Id)</td>
+                            <td>@(Model.PeriodSessions.Count(item => item.WorkstationId == workstation.Id)
+                                + Model.PeriodPatronSessions.Count(item => item.WorkstationId == workstation.Id))</td>
                         </tr>
                     }
                 </tbody>
@@ -116,7 +117,7 @@ else
 <section class="card">
     <div class="section-heading">
         <div>
-            <h2>Session records</h2>
+            <h2>Manual session records</h2>
             <p>Times are shown in the server's local time zone. Printing totals include each matching record's full charge.</p>
         </div>
     </div>
@@ -176,6 +177,42 @@ else
                                     <button class="button button-small" type="submit">Save</button>
                                 </form>
                             </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Patron sessions</h2>
+            <p>Times are shown in the server's local time zone.</p>
+        </div>
+    </div>
+    @if (Model.PatronSessions.Length == 0)
+    {
+        <div class="empty">No patron sessions in this period.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Workstation</th>
+                        <th>Started</th>
+                        <th>Ended</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var session in Model.PatronSessions)
+                    {
+                        <tr>
+                            <td><strong>@names[session.WorkstationId]</strong></td>
+                            <td>@session.StartedAt?.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</td>
+                            <td>@(session.EndedAt?.ToLocalTime().ToString("MMM d, yyyy h:mm tt") ?? "Open")</td>
                         </tr>
                     }
                 </tbody>

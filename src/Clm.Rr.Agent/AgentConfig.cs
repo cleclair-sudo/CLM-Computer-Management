@@ -81,7 +81,7 @@ public sealed record AgentConfig(string ServerUrl, Guid WorkstationId, string Ke
         }
     }
 
-    private static void Validate(AgentConfig config)
+    public static void Validate(AgentConfig config)
     {
         if (!Uri.TryCreate(config.ServerUrl, UriKind.Absolute, out var url)
             || url.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(url.UserInfo)

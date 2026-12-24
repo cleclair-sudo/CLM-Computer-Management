@@ -1,0 +1,155 @@
+using System.Diagnostics;
+using Clm.Rr.Core;
+
+namespace Clm.Rr.Patron;
+
+internal sealed class PatronForm : Form
+{
+    private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
+    private readonly Label remaining = new() { AutoSize = true };
+    private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
+    private readonly Button refresh = new() { Text = "Check connection", AutoSize = true };
+    private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
+    private TimeSpan? remainingAtUpdate;
+    private long updatedAt;
+    private int refreshSeconds;
+    private bool busy;
+    private bool ending;
+
+    public PatronForm()
+    {
+        Text = "Library computer";
+        FormBorderStyle = FormBorderStyle.FixedToolWindow;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        ControlBox = false;
+        Size = new Size(330, 165);
+        var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
+        Location = new Point(area.Right - Width, area.Top);
+
+        var layout = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill,
+            Padding = new Padding(12),
+            ColumnCount = 1,
+            AutoSize = true
+        };
+        layout.Controls.Add(remaining);
+        layout.Controls.Add(message);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
+        buttons.Controls.AddRange([end, refresh]);
+        layout.Controls.Add(buttons);
+        Controls.Add(layout);
+
+        end.Click += async (_, _) => await EndAsync();
+        refresh.Click += async (_, _) => await RefreshAsync();
+        Shown += async (_, _) => await RefreshAsync();
+        timer.Tick += async (_, _) =>
+        {
+            UpdateRemaining();
+            if (++refreshSeconds >= 10 && !ending)
+            {
+                refreshSeconds = 0;
+                await RefreshAsync();
+            }
+        };
+        timer.Start();
+    }
+
+    private async Task EndAsync()
+    {
+        var answer = MessageBox.Show(this, "End your session?", Text,
+            MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+        if (answer == DialogResult.Yes)
+        {
+            await SendAsync(new PatronRequest(Guid.NewGuid(), "end", null, null), true);
+        }
+    }
+
+    private Task RefreshAsync()
+    {
+        return SendAsync(new PatronRequest(Guid.NewGuid(), "status", null, null), false);
+    }
+
+    private async Task SendAsync(PatronRequest request, bool changingSession)
+    {
+        if (busy || ending)
+        {
+            return;
+        }
+
+        busy = true;
+        end.Enabled = false;
+        refresh.Enabled = false;
+        try
+        {
+            var response = await AgentPipeClient.SendAsync(request, CancellationToken.None);
+            ApplyResponse(response);
+        }
+        catch (AgentConnectionException ex)
+        {
+            message.Text = changingSession && ex.RequestSent
+                ? "The request could not be confirmed. Please ask staff for help."
+                : "The session service is unavailable. Please ask staff for help.";
+            end.Enabled = false;
+        }
+        finally
+        {
+            busy = false;
+            refresh.Enabled = !ending;
+        }
+    }
+
+    private void ApplyResponse(PatronResponse response)
+    {
+        if (response.State == "ending")
+        {
+            ending = true;
+            message.Text = response.Message ?? "Your session is ending.";
+            return;
+        }
+
+        if (response.State == "active" && response.RemainingSeconds is >= 0)
+        {
+            remainingAtUpdate = TimeSpan.FromSeconds(response.RemainingSeconds.Value);
+            updatedAt = Stopwatch.GetTimestamp();
+            end.Enabled = true;
+            message.Text = response.Message ?? "Your session is active.";
+            UpdateRemaining();
+            return;
+        }
+
+        remainingAtUpdate = null;
+        remaining.Text = "";
+        end.Enabled = false;
+        message.Text = response.Message ?? "The session is unavailable. Please ask staff for help.";
+    }
+
+    private void UpdateRemaining()
+    {
+        if (remainingAtUpdate is null)
+        {
+            return;
+        }
+
+        var time = remainingAtUpdate.Value - Stopwatch.GetElapsedTime(updatedAt);
+        if (time <= TimeSpan.Zero)
+        {
+            remaining.Text = "Your session time has ended.";
+            return;
+        }
+
+        var minutes = (long)Math.Ceiling(time.TotalMinutes);
+        remaining.Text = $"{minutes} minute{(minutes == 1 ? "" : "s")} remaining";
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            timer.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+}

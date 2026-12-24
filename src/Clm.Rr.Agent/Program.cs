@@ -29,6 +29,7 @@ if (args.Length != 0)
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(options => options.ServiceName = "CLM-RR Agent");
 builder.Services.AddHostedService<AgentWorker>();
+builder.Services.AddHostedService<PatronCoordinator>();
 await builder.Build().RunAsync();
 
 static string ReadSecret()

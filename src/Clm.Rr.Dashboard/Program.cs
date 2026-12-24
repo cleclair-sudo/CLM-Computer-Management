@@ -134,6 +134,7 @@ app.Use(async (context, next) =>
 
     await next();
 });
+app.MapPatronEndpoints();
 app.MapRazorPages();
 app.MapPost("/api/workstations/heartbeat", (HttpContext context, DashboardStore store, AgentStatus status) =>
 {

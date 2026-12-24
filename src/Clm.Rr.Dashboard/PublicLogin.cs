@@ -5,7 +5,8 @@ public sealed record PublicLogin(
     string Username,
     string PasscodeHash,
     long PrintCreditCents,
-    bool Enabled);
+    bool Enabled,
+    DateOnly? CreditResetForUse = null);
 
 public sealed record PrintCreditEntry(
     Guid Id,

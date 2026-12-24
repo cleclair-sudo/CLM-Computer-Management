@@ -1,0 +1,4 @@
+LIBRARY Clm.Rr.WindowsLogon.dll
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE

@@ -5,7 +5,34 @@ namespace Clm.Rr.Agent;
 
 public sealed class AgentWorker : BackgroundService
 {
+    private static readonly object LogGate = new();
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await RunAsync(stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Log($"The agent stopped unexpectedly: {ex}");
+                if (GuestCredentialStore.IsConfigured)
+                {
+                    PatronCoordinator.SignOutGuests();
+                }
+            }
+            finally
+            {
+                Environment.Exit(1);
+            }
+        }
+    }
+
+    private static async Task RunAsync(CancellationToken stoppingToken)
     {
         var config = AgentConfig.Load();
         using var handler = new HttpClientHandler { AllowAutoRedirect = false };
@@ -42,16 +69,19 @@ public sealed class AgentWorker : BackgroundService
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 
-    private static void Log(string message)
+    internal static void Log(string message)
     {
-        var path = AgentConfig.LogPath;
-        if (File.Exists(path) && new FileInfo(path).Length >= 2 * 1024 * 1024)
+        lock (LogGate)
         {
-            File.Move(path, path + ".1", overwrite: true);
-        }
+            var path = AgentConfig.LogPath;
+            if (File.Exists(path) && new FileInfo(path).Length >= 2 * 1024 * 1024)
+            {
+                File.Move(path, path + ".1", overwrite: true);
+            }
 
-        var line = $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}";
-        File.AppendAllText(path, line);
-        Console.Write(line);
+            var line = $"{DateTimeOffset.UtcNow:O} {message}{Environment.NewLine}";
+            File.AppendAllText(path, line);
+            Console.Write(line);
+        }
     }
 }

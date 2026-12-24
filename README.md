@@ -4,15 +4,24 @@ Licensed under the [BSD Zero Clause License](LICENSE). The license disclaims
 warranties and liability, but it does not guarantee immunity from liability.
 Consult a lawyer about your circumstances.
 
-CLM-RR is being developed to manage public computer sessions. This first
-stage is a locally hosted staff dashboard for a workstation directory and
-manual session and printing records.
+CLM-RR is being developed to manage public computer sessions. The dashboard,
+Windows sign-in provider, and agent include experimental patron sign-in and
+session controls. **They have not been validated and must not be used to
+protect public computers or patron data.**
 
-**Workstation control is not available yet.** An early Windows agent can
-report connectivity, but cannot create Windows accounts or passcodes, enforce
-time limits, log off or restart computers, or clean guest profiles. Session
-records are entered by staff. This software has not been validated for
-production use.
+The Windows sign-in component uses an existing local, non-administrator account
+named `LIBRARY GUEST`. It adds a Windows sign-in tile rather than a black
+post-login screen, and keeps the normal Windows sign-in providers. Other guest
+sign-in methods, such as a PIN or fingerprint, could bypass the library tile;
+the system cannot yet verify or prevent every such bypass. Do not rely on it
+for lockdown.
+
+The optional installer changes the guest account's password. Back up the
+account's encrypted files and saved credentials before changing its password.
+It does not delete or reset profiles, and it does not clean patron information.
+The normal Windows administrator sign-in is not intentionally disabled, but a
+fault in the new provider could disrupt Windows sign-in for all accounts.
+Administrator recovery and failure handling have not been validated.
 
 ## Run locally
 
@@ -124,9 +133,8 @@ amount for each matching session, not just pages printed during the period.
 
 Use **Setup & Settings** to save weekly open hours and date-specific special
 hours. Special hours replace the regular schedule for that date. Hours must
-begin and end on the same day. These settings are not enforced on computers
-yet; once workstation controls are built, new logins should be blocked outside
-open hours while logoff remains available.
+begin and end on the same day. The experimental sign-in path checks these
+hours before starting a new session.
 
 Add printed-card usernames and six-digit passcodes in **Setup & Settings**.
 Passcodes are stored as hashes and cannot be viewed again. Staff can search
@@ -134,18 +142,16 @@ for a username under **Public Logins** to add credit or record print charges;
 charges cannot make the balance negative. New cards receive the configured
 starting print credit.
 
-These cards cannot sign into computers yet. The future default session
-length is not enforced, and the intended daily reuse and credit reset are not
-implemented yet.
-The **Disconnect** buttons are disabled until workstation controls are
-available; they will log off the patron rather than disconnect the computer
-from the dashboard.
+The experimental agent uses these cards for guest sign-in and session limits.
+Disconnect and extension requests require the agent to check in. These flows,
+daily reuse, and credit resets have not been validated.
 
-## Early workstation agent
+## Workstation agent
 
-The Windows agent is currently for connectivity only. It must not be used to
-protect patron sessions or data. It requires Windows 11 and .NET 10 and can
-run as a Windows service, but is not yet packaged as an installer.
+The Windows agent runs as a service and includes experimental session control.
+It must not be used to protect patron sessions or data. A self-contained
+Windows installer can be built as described below; Windows sign-in and session
+recovery have not been validated.
 
 1. Make the dashboard available over HTTPS on a stable server IP. The server
    certificate must include that IP address and chain to a certificate
@@ -165,27 +171,73 @@ run as a Windows service, but is not yet packaged as an installer.
 
 ### Start the agent with Windows
 
-On the workstation, publish from the project directory in an elevated
-PowerShell terminal. Use a protected directory where standard users cannot
-modify the executable or any of its dependencies:
+To create the standalone installer, use a Windows computer with the .NET 10 SDK,
+Microsoft C++ build tools, and Windows SDK. Start PowerShell with the x64
+Visual C++ build environment loaded, then run these commands from the project
+directory:
 
 ```powershell
-dotnet publish src\Clm.Rr.Agent -c Release -r win-x64 --self-contained true -o 'C:\Program Files\CLM-RR Agent'
-& 'C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.exe' setup
+New-Item -ItemType Directory -Force build-windows-logon
+cl /nologo /std:c++17 /EHsc /W4 /MT /LD /DUNICODE /D_UNICODE /Fo"build-windows-logon\Provider.obj" src\Clm.Rr.WindowsLogon\Provider.cpp /link /DEF:src\Clm.Rr.WindowsLogon\Provider.def /IMPLIB:build-windows-logon\Clm.Rr.WindowsLogon.lib /OUT:build-windows-logon\Clm.Rr.WindowsLogon.dll ole32.lib advapi32.lib secur32.lib credui.lib
+dotnet publish src\Clm.Rr.Agent -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-single
+dotnet publish src\Clm.Rr.Agent.Tray -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-tray
+dotnet publish src\Clm.Rr.Patron -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-patron-preview
+dotnet publish src\Clm.Rr.Agent.Installer -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-installer
 ```
 
-Verify the directory and its contents cannot be modified by standard users.
-The setup step must succeed before registering the service. In the same
-elevated terminal, register it to run as LocalSystem:
+Run `build-agent-installer\Clm.Rr.Agent.Installer.exe` on the workstation
+and approve the Windows administrator prompt. Enter the HTTPS URL,
+workstation ID, and one-time agent key. The server certificate must already
+be trusted; the installer does not change Windows certificate trust.
 
-```powershell
-New-Service -Name 'CLMRRAgent' -DisplayName 'CLM-RR Agent' -BinaryPathName '"C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.exe"' -StartupType Automatic
-Start-Service -Name 'CLMRRAgent'
-```
+The installer copies the agent under Program Files and creates an automatic
+LocalSystem service. Running setup again replaces the HTTPS URL, workstation
+ID, agent key, and agent executable. It restarts the service if it was running,
+or leaves it stopped if it was stopped unless patron sign-in is enabled. It
+does not erase the staff password, diagnostic logs, or Windows profiles. Incomplete or
+unexpected installations are not overwritten. If setup fails, check the
+reported error and the service before retrying.
+
+The installer also sets up staff tray controls if they are not already
+installed. You will be asked to create a local staff username and password. The tray icon
+appears after the next Windows sign-in, or you can open
+`C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.Tray.exe` directly.
+
+For development only, setup offers an unchecked patron sign-in option. It
+requires an existing local, non-administrator `LIBRARY GUEST` account and its
+current Windows password, and changes that password to a managed one. It
+registers a Windows sign-in provider and a least-privilege guest logon task.
+Other Windows sign-in methods for the guest account can bypass the provider.
+Automatic Windows sign-in must be disabled before using this option. Do not
+enable it on a machine containing irreplaceable data or on a public computer.
 
 Use the Services console or `Get-Service CLMRRAgent` to inspect its status.
-Do not install the service on a public workstation as a security control:
-this version only reports connectivity and has not been validated.
+Do not install the service on a public workstation as a security control.
+
+### Staff tray controls
+
+The separate Windows tray app can start or stop the installed agent service
+and edit its HTTPS URL, workstation ID, and key. To build it:
+
+```powershell
+dotnet publish src\Clm.Rr.Agent.Tray -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-tray
+```
+
+Run `build-agent-tray\Clm.Rr.Agent.Tray.exe` on a workstation where the
+agent is already installed. Approve Windows administrator access and set a
+local staff username and password. Setup copies the tray app into the protected agent
+folder and registers it to start for users at sign-in. After signing in again,
+open **Agent controls** from the tray icon. Windows requests administrator
+approval and then the app asks for the local staff username and password.
+Older staff-password-only installations use `admin` as the username.
+
+The Windows administrator permission is the security boundary, not the tray
+password. Stopping the service is temporary: it starts again after a Windows
+restart. Closing the tray does not stop the service. Changes to a running
+agent's connection restart the service; a stopped agent stays stopped.
+The installer does not install certificates or clean profiles. The Windows
+sign-in tile does not accept the staff tray password; use a Windows
+administrator account and the tray controls for setup.
 
 The dashboard's HTTPS endpoint must be reachable from the workstations.
 If using a reverse proxy, it must forward the original scheme and client IP.

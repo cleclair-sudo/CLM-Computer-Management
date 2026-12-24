@@ -16,8 +16,7 @@
     </div>
 </div>
 <div class="notice notice-info">
-    These hours are saved but are not enforced on computers yet. Workstation controls and public logins
-    require the agent, which has not been built. Logoff will remain available outside open hours.
+    Patron sign-in and workstation controls are experimental and not validated for public use.
 </div>
 @if (TempData["Message"] is string message)
 {
@@ -30,8 +29,8 @@
 <section class="card">
     <h2>Public login defaults</h2>
     <p>
-        These settings will apply when public logins are implemented. Each login's credit will reset
-        to the starting amount when it becomes available again on the next open day.
+        New patron sessions use these defaults. Credit is intended to reset when a used login becomes
+        available again on the next open day.
     </p>
     <form method="post" asp-page-handler="LoginDefaults" class="inline-form">
         <div>
@@ -51,7 +50,7 @@
     <h2>Public login cards</h2>
     <p>
         Add the username and six-digit passcode printed on each card. Passcodes cannot be viewed
-        after they are saved. These logins cannot sign into workstations yet.
+        after they are saved. Workstation sign-in is experimental.
     </p>
     <form method="post" asp-page-handler="AddPublicLogin" class="inline-form">
         <div class="field-grow">

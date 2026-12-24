@@ -1,0 +1,91 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Clm.Rr.Core;
+
+namespace Clm.Rr.Agent;
+
+internal sealed class PatronDashboardClient : IDisposable
+{
+    private readonly HttpClient client;
+    private readonly Uri endpoint;
+
+    public PatronDashboardClient(AgentConfig config)
+    {
+        client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+        {
+            Timeout = TimeSpan.FromSeconds(10)
+        };
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", config.Key);
+        client.DefaultRequestHeaders.Add("X-Workstation-Id", config.WorkstationId.ToString());
+        endpoint = new Uri(new Uri(config.ServerUrl), "/api/workstations/patron/");
+    }
+
+    public Task<PatronSessionResult?> ReserveAsync(Guid id, string username, string passcode,
+        CancellationToken cancellationToken)
+    {
+        return SendAsync("reserve", new PatronReservationRequest(id, username, passcode), cancellationToken);
+    }
+
+    public Task<PatronSessionResult?> StartAsync(Guid id, CancellationToken cancellationToken)
+    {
+        return SendAsync("start", new PatronSessionRequest(id), cancellationToken);
+    }
+
+    public Task<PatronSessionResult?> StatusAsync(Guid id, CancellationToken cancellationToken)
+    {
+        return SendAsync("status", new PatronSessionRequest(id), cancellationToken);
+    }
+
+    public async Task<PatronSessionResult?> CurrentAsync(CancellationToken cancellationToken)
+    {
+        using var response = await client.PostAsync(new Uri(endpoint, "current"), null, cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NoContent)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<PatronSessionResult>(cancellationToken)
+            ?? throw new InvalidDataException("The dashboard returned an empty patron session response.");
+    }
+
+    public async Task FinishAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, "finish"),
+            new PatronSessionRequest(id), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<bool> CancelUnstartedAsync(Guid id, CancellationToken cancellationToken)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, "cancel-unstarted"),
+            new PatronSessionRequest(id), cancellationToken);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+        {
+            return false;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return true;
+    }
+
+    private async Task<PatronSessionResult?> SendAsync<T>(string action, T request,
+        CancellationToken cancellationToken)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, action), request, cancellationToken);
+        if (response.StatusCode is HttpStatusCode.Conflict or HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<PatronSessionResult>(cancellationToken)
+            ?? throw new InvalidDataException("The dashboard returned an empty patron session response.");
+    }
+
+    public void Dispose()
+    {
+        client.Dispose();
+    }
+}

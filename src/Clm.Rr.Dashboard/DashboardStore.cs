@@ -34,19 +34,26 @@ public sealed record DashboardData(
     long? DefaultPrintCreditCents,
     AgentCredential[]? AgentCredentials,
     PublicLogin[]? PublicLogins,
-    PrintCreditEntry[]? PrintCreditEntries);
+    PrintCreditEntry[]? PrintCreditEntries,
+    PatronSession[]? PatronSessions = null,
+    PatronLoginLock[]? PatronLoginLocks = null,
+    PatronWorkstationLock[]? PatronWorkstationLocks = null,
+    PatronExtension[]? PatronExtensions = null,
+    PendingPatronExtension[]? PendingPatronExtensions = null);
 
-public sealed class DashboardStore : IDisposable
+public sealed partial class DashboardStore : IDisposable
 {
     private readonly object gate = new();
     private readonly string filePath;
     private readonly FileStream lockFile;
     private readonly PasswordHasher<object> hasher = new();
+    private readonly string dummyPasscodeHash;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true };
     private DashboardData data;
 
     public DashboardStore(string directory)
     {
+        dummyPasscodeHash = hasher.HashPassword(new object(), Convert.ToHexString(RandomNumberGenerator.GetBytes(32)));
         filePath = Path.Combine(directory, "dashboard.json");
         lockFile = new FileStream(Path.Combine(directory, "dashboard.lock"), FileMode.OpenOrCreate,
             FileAccess.ReadWrite, FileShare.None);
@@ -108,6 +115,7 @@ public sealed class DashboardStore : IDisposable
     {
         lock (gate)
         {
+            RefreshPatronCredits(DateTimeOffset.UtcNow);
             return data with
             {
                 Workstations = (Workstation[])data.Workstations.Clone(),
@@ -119,6 +127,21 @@ public sealed class DashboardStore : IDisposable
                 PrintCreditEntries = data.PrintCreditEntries is null
                     ? null
                     : (PrintCreditEntry[])data.PrintCreditEntries.Clone(),
+                PatronSessions = data.PatronSessions is null
+                    ? null
+                    : (PatronSession[])data.PatronSessions.Clone(),
+                PatronLoginLocks = data.PatronLoginLocks is null
+                    ? null
+                    : (PatronLoginLock[])data.PatronLoginLocks.Clone(),
+                PatronWorkstationLocks = data.PatronWorkstationLocks is null
+                    ? null
+                    : (PatronWorkstationLock[])data.PatronWorkstationLocks.Clone(),
+                PatronExtensions = data.PatronExtensions is null
+                    ? null
+                    : (PatronExtension[])data.PatronExtensions.Clone(),
+                PendingPatronExtensions = data.PendingPatronExtensions is null
+                    ? null
+                    : (PendingPatronExtension[])data.PendingPatronExtensions.Clone(),
                 Hours = data.Hours is null ? null : data.Hours with
                 {
                     Weekly = (WeeklyHours[])data.Hours.Weekly.Clone(),
@@ -337,7 +360,15 @@ public sealed class DashboardStore : IDisposable
         lock (gate)
         {
             var login = FindPublicLogin(loginId);
-            ReplacePublicLogin(login with { PasscodeHash = hasher.HashPassword(new object(), passcode) });
+            var logins = (data.PublicLogins ?? []).Select(item => item.Id == loginId
+                ? item with { PasscodeHash = hasher.HashPassword(new object(), passcode) }
+                : item).ToArray();
+            var sessions = data.PatronSessions?.Select(item =>
+                item.LoginId == login.Id && item.Status == PatronSessionStatus.Reserved
+                    ? item with { Status = PatronSessionStatus.Cancelled }
+                    : item).ToArray();
+            var locks = data.PatronLoginLocks?.Where(item => item.LoginId != loginId).ToArray();
+            Commit(data with { PublicLogins = logins, PatronSessions = sessions, PatronLoginLocks = locks });
         }
     }
 
@@ -359,6 +390,7 @@ public sealed class DashboardStore : IDisposable
 
         lock (gate)
         {
+            RefreshPatronCredits(DateTimeOffset.UtcNow);
             var login = FindPublicLogin(loginId);
             if (!string.Equals(login.Username, username.Trim(), StringComparison.OrdinalIgnoreCase))
             {
@@ -530,12 +562,14 @@ public sealed class DashboardStore : IDisposable
             || logins.Select(item => item.Id).Distinct().Count() != logins.Length
             || logins.Select(item => item.Username).Distinct(StringComparer.OrdinalIgnoreCase).Count() != logins.Length
             || entries.Any(item => item is null || item.Id == Guid.Empty || item.AmountCents < 0
-                || item.Action is not ("Starting credit" or "Credit added" or "Print charge")
+                || item.Action is not ("Starting credit" or "Credit added" or "Print charge" or "Daily reset")
                 || !logins.Any(login => login.Id == item.LoginId))
             || entries.Select(item => item.Id).Distinct().Count() != entries.Length)
         {
             throw new InvalidDataException("The dashboard data file contains invalid public login records.");
         }
+
+        ValidatePatronSessions(value);
     }
 
     private static void ValidateWeekly(WeeklyHours[] weekly)
