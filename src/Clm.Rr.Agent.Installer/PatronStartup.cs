@@ -115,6 +115,9 @@ internal static class PatronStartup
                         new XElement(ns + "RunLevel", "LeastPrivilege"))),
                 new XElement(ns + "Settings",
                     new XElement(ns + "MultipleInstancesPolicy", "Parallel"),
+                    new XElement(ns + "RestartOnFailure",
+                        new XElement(ns + "Interval", "PT1M"),
+                        new XElement(ns + "Count", 10)),
                     new XElement(ns + "DisallowStartIfOnBatteries", false),
                     new XElement(ns + "StopIfGoingOnBatteries", false),
                     new XElement(ns + "ExecutionTimeLimit", "PT0S"),
@@ -169,8 +172,11 @@ internal static class PatronStartup
         var principalUser = (string?)principals[0].Element(ns + "UserId");
         var triggerSid = ResolveSid(triggerUser);
         var principalSid = ResolveSid(principalUser);
+        var restart = task.Root?.Element(ns + "Settings")?.Element(ns + "RestartOnFailure");
         return triggerSid is not null && principalSid is not null
-            && triggerSid.Equals(principalSid) && guest.Equals(triggerSid);
+            && triggerSid.Equals(principalSid) && guest.Equals(triggerSid)
+            && (string?)restart?.Element(ns + "Interval") == "PT1M"
+            && (string?)restart?.Element(ns + "Count") == "10";
     }
 
     private static SecurityIdentifier? ResolveSid(string? value)

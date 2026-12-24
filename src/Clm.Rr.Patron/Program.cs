@@ -5,7 +5,7 @@ namespace Clm.Rr.Patron;
 internal static class Program
 {
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
         if (!IsGuestAccount())
@@ -15,7 +15,39 @@ internal static class Program
             return;
         }
 
-        Application.Run(new PatronForm());
+        if (args.Length == 0)
+        {
+            PatronSupervisor.Run();
+        }
+        else if (args.Length == 1 && args[0] == "--screen")
+        {
+            RunScreen();
+        }
+        else
+        {
+            MessageBox.Show("The patron screen received an invalid startup option.",
+                "Public computer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            Environment.ExitCode = 1;
+        }
+    }
+
+    private static void RunScreen()
+    {
+        using var screen = new Mutex(true, PatronSupervisor.ScreenMutex, out var ownsScreen);
+        if (!ownsScreen)
+        {
+            Environment.ExitCode = PatronSupervisor.ScreenAlreadyRunning;
+            return;
+        }
+
+        try
+        {
+            Application.Run(new PatronForm());
+        }
+        finally
+        {
+            screen.ReleaseMutex();
+        }
     }
 
     private static bool IsGuestAccount()

@@ -14,7 +14,7 @@ internal sealed class PatronForm : Form
     private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
     private readonly Button refresh = new() { Text = "Check connection", AutoSize = true };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    private readonly Panel box = new() { Size = new Size(330, 310), BackColor = SystemColors.Control };
+    private readonly Panel box = new() { Size = new Size(330, 310), BackColor = SystemColors.Control, AutoScroll = true };
     private TimeSpan? remainingAtUpdate;
     private long updatedAt;
     private int refreshSeconds;
@@ -61,6 +61,22 @@ internal sealed class PatronForm : Form
         Shown += async (_, _) => await RefreshAsync();
         timer.Tick += async (_, _) =>
         {
+            if (!showingDesktop)
+            {
+                var screens = SystemInformation.VirtualScreen;
+                if (Bounds != screens)
+                {
+                    Bounds = screens;
+                }
+
+                CenterBox();
+                BringToFront();
+                if (!ContainsFocus)
+                {
+                    Activate();
+                }
+            }
+
             UpdateRemaining();
             if (++refreshSeconds >= 10 && !ending)
             {
@@ -121,6 +137,7 @@ internal sealed class PatronForm : Form
             message.Text = changingSession && ex.RequestSent
                 ? "The request could not be confirmed. Please ask staff for help."
                 : "The session service is unavailable. Please ask staff for help.";
+            message.Text += $"\nDiagnostic: {ex.Diagnostic}";
             end.Enabled = false;
         }
         finally
@@ -136,6 +153,11 @@ internal sealed class PatronForm : Form
         if (response.State == "ending")
         {
             ending = true;
+            login.Visible = false;
+            ShowLoginScreen();
+            remainingAtUpdate = null;
+            remaining.Text = "";
+            end.Enabled = false;
             message.Text = response.Message ?? "Your session is ending.";
             return;
         }
@@ -212,6 +234,16 @@ internal sealed class PatronForm : Form
 
         var minutes = (long)Math.Ceiling(time.TotalMinutes);
         remaining.Text = $"{minutes} minute{(minutes == 1 ? "" : "s")} remaining";
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+        }
+
+        base.OnFormClosing(e);
     }
 
     protected override void Dispose(bool disposing)

@@ -17,6 +17,7 @@ internal static class AgentPipeClient
     public static async Task<PatronResponse> SendAsync(PatronRequest request, CancellationToken cancellationToken)
     {
         var sent = false;
+        var stage = "connect";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(TimeSpan.FromSeconds(35));
         using var pipe = new NamedPipeClientStream(".", PatronProtocol.PipeName, PipeDirection.InOut,
@@ -24,8 +25,9 @@ internal static class AgentPipeClient
         try
         {
             await pipe.ConnectAsync(timeout.Token);
-            CheckServer(pipe);
+            CheckServer(pipe, ref stage);
 
+            stage = "send";
             var bytes = JsonSerializer.SerializeToUtf8Bytes(request, Json);
             try
             {
@@ -40,6 +42,7 @@ internal static class AgentPipeClient
                 await pipe.WriteAsync(header, timeout.Token);
                 await pipe.WriteAsync(bytes, timeout.Token);
                 await pipe.FlushAsync(timeout.Token);
+                stage = "receive";
                 await pipe.ReadExactlyAsync(header, timeout.Token);
                 var length = BinaryPrimitives.ReadInt32LittleEndian(header);
                 if (length is < 1 or > PatronProtocol.MaxMessageBytes)
@@ -58,25 +61,42 @@ internal static class AgentPipeClient
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException
-            or Win32Exception or JsonException or InvalidOperationException)
+            or Win32Exception or JsonException or InvalidOperationException or System.Security.SecurityException)
         {
-            throw new AgentConnectionException("The workstation agent could not be contacted.", sent, ex);
+            var detail = ex switch
+            {
+                Win32Exception error => $"Windows error {error.NativeErrorCode}",
+                UnauthorizedAccessException => "access denied",
+                OperationCanceledException => "timeout or cancelled",
+                _ => ex.GetType().Name
+            };
+            throw new AgentConnectionException("The workstation agent could not be contacted.", sent,
+                $"{stage}: {detail}", ex);
         }
     }
 
-    private static void CheckServer(NamedPipeClientStream pipe)
+    private static void CheckServer(NamedPipeClientStream pipe, ref string stage)
     {
+        stage = "agent process ID";
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var processId))
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
+        stage = "open agent process";
         using var process = OpenProcess(0x1000, false, processId);
-        if (process.IsInvalid || !OpenProcessToken(process, 0x0008, out var token))
+        if (process.IsInvalid)
         {
             throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
+        stage = "open agent token";
+        if (!OpenProcessToken(process, 0x0008, out var token))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        }
+
+        stage = "verify agent identity";
         using (token)
         using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
         {
