@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using Clm.Rr.Core;
 
 namespace Clm.Rr.Patron;
@@ -7,6 +8,7 @@ internal sealed class PatronForm : Form
 {
     private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
     private readonly Label remaining = new() { AutoSize = true };
+    private readonly Label warning = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
     private readonly TextBox username = new() { Width = 260, MaxLength = 64 };
     private readonly TextBox passcode = new() { Width = 260, MaxLength = 6, UseSystemPasswordChar = true };
     private readonly Button signIn = new() { Text = "Sign in", AutoSize = true };
@@ -21,6 +23,7 @@ internal sealed class PatronForm : Form
     private bool busy;
     private bool ending;
     private bool showingDesktop;
+    private KeyboardGuard? keyboard;
 
     public PatronForm()
     {
@@ -40,6 +43,7 @@ internal sealed class PatronForm : Form
         };
         layout.Controls.Add(remaining);
         layout.Controls.Add(message);
+        layout.Controls.Add(warning);
         login.Controls.Add(new Label { Text = "Library username", AutoSize = true });
         login.Controls.Add(username);
         login.Controls.Add(new Label { Text = "Passcode", AutoSize = true });
@@ -58,7 +62,19 @@ internal sealed class PatronForm : Form
         refresh.Click += async (_, _) => await RefreshAsync();
         signIn.Click += async (_, _) => await SignInAsync();
         AcceptButton = signIn;
-        Shown += async (_, _) => await RefreshAsync();
+        Shown += async (_, _) =>
+        {
+            try
+            {
+                keyboard = new KeyboardGuard(() => !showingDesktop);
+            }
+            catch (Win32Exception ex)
+            {
+                warning.Text = $"Sign-in shortcut protection is unavailable (Windows error {ex.NativeErrorCode}).";
+            }
+
+            await RefreshAsync();
+        };
         timer.Tick += async (_, _) =>
         {
             if (!showingDesktop)
@@ -251,6 +267,7 @@ internal sealed class PatronForm : Form
         if (disposing)
         {
             timer.Dispose();
+            keyboard?.Dispose();
         }
 
         base.Dispose(disposing);

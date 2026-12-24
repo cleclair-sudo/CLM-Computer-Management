@@ -18,6 +18,7 @@ internal sealed class PatronCoordinator : BackgroundService
     {
         try
         {
+            PatronServiceAccess.AllowGuestVerification(GuestAccount.Find());
             using var client = new PatronDashboardClient(AgentConfig.Load());
             dashboard = client;
             var pipe = new PatronPipes(this);

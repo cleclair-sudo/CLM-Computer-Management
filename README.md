@@ -15,9 +15,14 @@ six-digit passcode created under Public Logins in the dashboard. Before
 sign-in it shows a centered sign-in box over a black background; during a
 session the desktop and session controls are visible. The guest account runs a
 supervisor that reopens the screen if it closes, and Windows Task Scheduler is
-configured to retry if the supervisor fails. These safeguards can be bypassed;
-they are not a Windows lockdown and must not be relied on to restrict desktop
-access. Windows security screens and staff sign-out remain available.
+configured to retry if the supervisor fails. Before sign-in, common Windows and
+task-switching shortcuts are suppressed; they work normally during a session.
+These safeguards can be bypassed; they are not a Windows lockdown and must not
+be relied on to restrict desktop access. Windows security screens, including
+Ctrl+Alt+Delete, and staff sign-out remain available.
+The agent grants the guest account limited process and token query access so
+the screen can verify that the connected pipe server runs as LocalSystem; it
+does not grant token duplication or impersonation rights.
 
 Earlier installers could change the guest account's password. The current
 installer leaves it unchanged and does not remove any earlier Windows sign-in
