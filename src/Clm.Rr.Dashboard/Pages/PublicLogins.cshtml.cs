@@ -22,8 +22,8 @@ public sealed class PublicLoginsModel(DashboardStore store) : PageModel
         }
 
         var data = store.GetSnapshot();
-        Login = data.PublicLogins?.FirstOrDefault(item =>
-            string.Equals(item.Username, Username.Trim(), StringComparison.OrdinalIgnoreCase));
+        Login = data.PublicLogins?.FirstOrDefault(item => !item.Deleted
+            && string.Equals(item.Username, Username.Trim(), StringComparison.OrdinalIgnoreCase));
         if (Login is not null)
         {
             Entries = (data.PrintCreditEntries ?? []).Where(item => item.LoginId == Login.Id)

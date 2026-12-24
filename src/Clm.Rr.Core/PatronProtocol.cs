@@ -9,4 +9,4 @@ public static class PatronProtocol
 public sealed record PatronRequest(Guid RequestId, string Action, string? Username, string? Passcode);
 
 public sealed record PatronResponse(string State, string? Message, DateTimeOffset? ExpiresAt,
-    double? RemainingSeconds = null);
+    double? RemainingSeconds = null, string? SignInMode = null);

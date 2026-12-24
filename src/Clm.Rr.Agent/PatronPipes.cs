@@ -71,12 +71,12 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                     PatronResponse result;
                     if (request.Action == "login")
                     {
-                        if (request.Username is null || request.Username.Length is < 1 or > 64
+                        if (request.Username is null || request.Username.Length > 64
                             || request.Username.Any(char.IsControl) || request.Passcode is null
-                            || request.Passcode.Length != 6
+                            || request.Passcode.Length > 6
                             || !request.Passcode.All(ch => ch >= '0' && ch <= '9'))
                         {
-                            result = new PatronResponse("login", "Enter your username and six-digit passcode.", null);
+                            result = new PatronResponse("login", "Enter valid sign-in details.", null);
                         }
                         else
                         {

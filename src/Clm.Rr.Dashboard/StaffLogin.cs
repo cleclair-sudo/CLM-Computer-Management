@@ -6,11 +6,12 @@ namespace Clm.Rr.Dashboard;
 
 public static class StaffLogin
 {
-    public static Task SignInAsync(HttpContext context, AccountInfo account)
+    public static Task SignInAsync(HttpContext context, StaffIdentity account)
     {
         var claims = new[]
         {
-            new Claim(ClaimTypes.Name, "admin"),
+            new Claim(ClaimTypes.Name, account.Username),
+            new Claim(ClaimTypes.Role, account.Role),
             new Claim("security_stamp", account.SecurityStamp),
             new Claim("change_required", account.ChangeRequired ? "true" : "false")
         };

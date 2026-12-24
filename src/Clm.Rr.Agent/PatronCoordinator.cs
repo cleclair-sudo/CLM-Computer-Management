@@ -13,6 +13,7 @@ internal sealed class PatronCoordinator : BackgroundService
     private Guid? unstarted;
     private bool ready;
     private bool busy;
+    private string signInMode = "both";
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -93,7 +94,7 @@ internal sealed class PatronCoordinator : BackgroundService
             var reservation = await dashboard!.ReserveAsync(id, username, passcode, cancellationToken);
             if (reservation is null || reservation.SessionId != id || reservation.State != "reserved")
             {
-                return new PatronResponse("login", "Sign-in was not accepted. Check your username and passcode or ask staff.", null);
+                return new PatronResponse("login", "Sign-in was not accepted. Check your details or ask staff.", null);
             }
 
             var startedAt = clock.GetTimestamp();
@@ -133,8 +134,9 @@ internal sealed class PatronCoordinator : BackgroundService
             if (active is null || active.WindowsSession != windowsSession || active.EndRequested)
             {
                 return ready && active is null
-                    ? new PatronResponse("login", "Enter your library username and passcode.", null)
-                    : new PatronResponse("unavailable", "This computer is not ready for sign-in. Please ask staff for help.", null);
+                    ? new PatronResponse("login", "Enter your sign-in details.", null, SignInMode: signInMode)
+                    : new PatronResponse("unavailable", "This computer is not ready for sign-in. Please ask staff for help.",
+                        null, SignInMode: signInMode);
             }
 
             if (action == "end")
@@ -257,6 +259,7 @@ internal sealed class PatronCoordinator : BackgroundService
             var recovered = false;
             try
             {
+                var mode = await dashboard!.SignInModeAsync(cancellationToken);
                 var session = await dashboard!.CurrentAsync(cancellationToken);
                 if (session is not null)
                 {
@@ -277,6 +280,7 @@ internal sealed class PatronCoordinator : BackgroundService
                 lock (gate)
                 {
                     unstarted = null;
+                    signInMode = mode;
                 }
 
                 recovered = true;
@@ -303,6 +307,20 @@ internal sealed class PatronCoordinator : BackgroundService
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
+            try
+            {
+                var mode = await dashboard!.SignInModeAsync(cancellationToken);
+                lock (gate)
+                {
+                    signInMode = mode;
+                }
+            }
+            catch (Exception ex) when (ex is HttpRequestException or IOException
+                or InvalidOperationException or TaskCanceledException)
+            {
+                AgentWorker.Log($"Patron sign-in settings update failed: {ex.Message}");
+            }
+
             ActiveSession? current;
             lock (gate)
             {

@@ -1,0 +1,79 @@
+@page
+@model StaffAccountsModel
+@{
+    ViewData["Title"] = "Staff accounts";
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">SETUP</div>
+        <h1>Staff accounts</h1>
+        <p>Give each staff member their own dashboard login.</p>
+    </div>
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<section class="card">
+    <h2>Add staff</h2>
+    <form method="post" asp-page-handler="Add" class="inline-form">
+        <div>
+            <label for="username">Username</label>
+            <input id="username" name="username" maxlength="64" required />
+        </div>
+        <div>
+            <label for="password">Password (at least 12 characters)</label>
+            <input id="password" name="password" type="password" minlength="12" maxlength="1024" required autocomplete="new-password" />
+        </div>
+        <button class="button button-primary" type="submit">Add staff</button>
+    </form>
+</section>
+<section class="card">
+    <h2>Staff logins</h2>
+    @if (Model.Accounts.Length == 0)
+    {
+        <div class="empty">No staff accounts yet.</div>
+    }
+    else
+    {
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Username</th>
+                        <th>Status</th>
+                        <th>Reset password</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var account in Model.Accounts.OrderBy(item => item.Username))
+                    {
+                        <tr>
+                            <td>@account.Username</td>
+                            <td>@(account.Enabled ? "Enabled" : "Disabled")</td>
+                            <td>
+                                <form method="post" asp-page-handler="Password" class="charge-form">
+                                    <input type="hidden" name="username" value="@account.Username" />
+                                    <input aria-label="New password for @account.Username" name="password" type="password" minlength="12" maxlength="1024" required autocomplete="new-password" />
+                                    <button class="button button-small" type="submit">Reset</button>
+                                </form>
+                            </td>
+                            <td>
+                                <form method="post" asp-page-handler="Status">
+                                    <input type="hidden" name="username" value="@account.Username" />
+                                    <input type="hidden" name="enabled" value="@(!account.Enabled)" />
+                                    <button class="button button-small" type="submit">@(account.Enabled ? "Disable" : "Enable")</button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>

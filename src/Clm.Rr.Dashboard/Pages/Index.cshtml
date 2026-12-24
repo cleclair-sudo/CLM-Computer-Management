@@ -1,21 +1,21 @@
 @page
 @model IndexModel
 @{
-    ViewData["Title"] = "Overview";
-    var names = Model.Data.Workstations.ToDictionary(item => item.Id, item => item.Name);
-    var open = Model.Data.Sessions.Where(item => item.EndedAt is null).OrderByDescending(item => item.StartedAt).ToArray();
-    var total = Model.Data.Sessions.Sum(item => (decimal)item.PrintChargeCents) / 100m;
+    ViewData["Title"] = "Dashboard";
+    var active = (Model.Data.PatronSessions ?? [])
+        .Where(item => item.Status == PatronSessionStatus.Active).ToArray();
 }
 <div class="page-heading">
     <div>
         <div class="eyebrow">LIBRARY WORKSTATIONS</div>
-        <h1>Overview</h1>
-        <p>Keep track of workstation and printing records in one place.</p>
+        <h1>Dashboard</h1>
+        <p>Check patron sessions and manage print balances.</p>
     </div>
-    <a class="button button-primary" asp-page="/Workstations">Manage workstations</a>
+    <a class="button button-primary" asp-page="/PublicLogins">Add print balance</a>
 </div>
 <div class="notice notice-info">
-    <strong>Development version.</strong> Patron sign-in and workstation controls are not validated for public use.
+    Patron sign-in and workstation controls are experimental and not validated for public use.
+    Agent connection and reported sessions may not reflect the current Windows session.
 </div>
 @if (TempData["Message"] is string message)
 {
@@ -29,30 +29,30 @@
     <div class="card stat">
         <div class="stat-label">Workstations</div>
         <div class="stat-value">@Model.Data.Workstations.Length</div>
-        <div class="stat-note">Added to the dashboard</div>
+        <div class="stat-note">Configured computers</div>
     </div>
     <div class="card stat">
-        <div class="stat-label">Open manual records</div>
-        <div class="stat-value">@open.Length</div>
-        <div class="stat-note">Not live computer status</div>
+        <div class="stat-label">Agents connected</div>
+        <div class="stat-value">@Model.Data.Workstations.Count(item => Model.IsOnline(item.Id))</div>
+        <div class="stat-note">Based on recent check-in</div>
     </div>
     <div class="card stat">
-        <div class="stat-label">Recorded print charges</div>
-        <div class="stat-value">$@total.ToString("F2", CultureInfo.InvariantCulture)</div>
-        <div class="stat-note">Entered or calculated by staff</div>
+        <div class="stat-label">Reported patron sessions</div>
+        <div class="stat-value">@active.Length</div>
+        <div class="stat-note">Not a live Windows inventory</div>
     </div>
 </section>
 <section class="card">
     <div class="section-heading">
         <div>
-            <h2>Open manual records</h2>
-            <p>These records do not start or end Windows sessions.</p>
+            <h2>Workstations</h2>
+            <p>Disconnect requests take effect only after the workstation receives them.</p>
         </div>
-        <a asp-page="/Reports">View reports</a>
+        <a asp-page="/Workstations">Workstation details</a>
     </div>
-    @if (open.Length == 0)
+    @if (Model.Data.Workstations.Length == 0)
     {
-        <div class="empty">No open records. Add a workstation to get started.</div>
+        <div class="empty">No workstations added yet.</div>
     }
     else
     {
@@ -61,23 +61,40 @@
                 <thead>
                     <tr>
                         <th>Workstation</th>
-                        <th>Record started</th>
-                        <th>Pages</th>
+                        <th>Agent</th>
+                        <th>Reported patron session</th>
                         <th></th>
                     </tr>
                 </thead>
                 <tbody>
-                    @foreach (var session in open)
+                    @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name))
                     {
+                        var session = active.FirstOrDefault(item => item.WorkstationId == workstation.Id);
                         <tr>
-                            <td><strong>@names[session.WorkstationId]</strong></td>
-                            <td>@session.StartedAt.ToLocalTime().ToString("MMM d, yyyy h:mm tt")</td>
-                            <td>@session.PrintedPages</td>
+                            <td><strong>@workstation.Name</strong></td>
+                            <td>@(Model.IsOnline(workstation.Id) ? "Connected" : "Not connected")</td>
                             <td>
-                                <form method="post" asp-page-handler="Close">
-                                    <input type="hidden" name="sessionId" value="@session.Id" />
-                                    <button class="button button-small" type="submit">Close record</button>
-                                </form>
+                                @if (session is null)
+                                {
+                                    <span>No active session reported</span>
+                                }
+                                else
+                                {
+                                    <span>Active until @session.ExpiresAt?.ToLocalTime().ToString("MMM d, h:mm tt")</span>
+                                }
+                            </td>
+                            <td>
+                                @if (session?.DisconnectRequested == true)
+                                {
+                                    <span>Disconnect requested</span>
+                                }
+                                else if (session is not null)
+                                {
+                                    <form method="post" asp-page-handler="Disconnect">
+                                        <input type="hidden" name="sessionId" value="@session.Id" />
+                                        <button class="button button-small" type="submit">Request logoff</button>
+                                    </form>
+                                }
                             </td>
                         </tr>
                     }
@@ -86,3 +103,28 @@
         </div>
     }
 </section>
+@if (User.IsInRole("Admin"))
+{
+    var open = Model.Data.Sessions.Where(item => item.EndedAt is null).ToArray();
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <h2>Open manual records</h2>
+                <p>These records do not start or end Windows sessions.</p>
+            </div>
+            <a asp-page="/Reports">View reports</a>
+        </div>
+        @foreach (var session in open)
+        {
+            <form method="post" asp-page-handler="Close" class="inline-form">
+                <span>@Model.Data.Workstations.First(item => item.Id == session.WorkstationId).Name</span>
+                <input type="hidden" name="sessionId" value="@session.Id" />
+                <button class="button button-small" type="submit">Close record</button>
+            </form>
+        }
+        @if (open.Length == 0)
+        {
+            <div class="empty">No open manual records.</div>
+        }
+    </section>
+}

@@ -22,6 +22,13 @@ public sealed record ManualSession(
 
 public sealed record AccountInfo(string PasswordHash, string SecurityStamp, bool ChangeRequired);
 
+public sealed record StaffAccount(string Username, string PasswordHash, string SecurityStamp, bool Enabled);
+
+public sealed record StaffIdentity(string Username, string Role, string SecurityStamp, bool ChangeRequired);
+
+public sealed record DashboardPreferences(
+    string Theme, string[] NotificationEmails, bool WorkstationOffline, bool AgentErrors, bool DashboardErrors);
+
 public sealed record AgentCredential(Guid WorkstationId, string KeyHash);
 
 public sealed record DashboardData(
@@ -39,7 +46,12 @@ public sealed record DashboardData(
     PatronLoginLock[]? PatronLoginLocks = null,
     PatronWorkstationLock[]? PatronWorkstationLocks = null,
     PatronExtension[]? PatronExtensions = null,
-    PendingPatronExtension[]? PendingPatronExtensions = null);
+    PendingPatronExtension[]? PendingPatronExtensions = null,
+    StaffAccount[]? StaffAccounts = null,
+    DashboardPreferences? Preferences = null,
+    string? PatronSignInMode = null,
+    int? PatronPasscodeMigration = null,
+    string? PasscodeIndexKeyId = null);
 
 public sealed partial class DashboardStore : IDisposable
 {
@@ -48,6 +60,7 @@ public sealed partial class DashboardStore : IDisposable
     private readonly FileStream lockFile;
     private readonly PasswordHasher<object> hasher = new();
     private readonly string dummyPasscodeHash;
+    private readonly byte[] passcodeIndexKey;
     private readonly JsonSerializerOptions json = new() { WriteIndented = true };
     private DashboardData data;
 
@@ -63,11 +76,47 @@ public sealed partial class DashboardStore : IDisposable
             data = JsonSerializer.Deserialize<DashboardData>(File.ReadAllText(filePath), json)
                 ?? throw new InvalidDataException("Dashboard data is empty.");
             Validate(data);
+            var migratePasscodes = data.PatronPasscodeMigration is null;
+            if (migratePasscodes)
+            {
+                data = data with
+                {
+                    PublicLogins = data.PublicLogins?.Select(item => item with
+                    {
+                        PasscodeHash = null,
+                        PasscodeIndex = null
+                    }).ToArray(),
+                    PatronSessions = data.PatronSessions?.Select(item => item.Status == PatronSessionStatus.Reserved
+                        ? item with { Status = PatronSessionStatus.Cancelled } : item).ToArray(),
+                    PatronLoginLocks = null,
+                    PatronWorkstationLocks = null,
+                    PatronSignInMode = "both",
+                    PatronPasscodeMigration = 1,
+                    PasscodeIndexKeyId = null
+                };
+            }
+
+            passcodeIndexKey = LoadPasscodeIndexKey(directory, data);
+            var keyId = Convert.ToHexString(SHA256.HashData(passcodeIndexKey));
+            if (data.PasscodeIndexKeyId is not null && data.PasscodeIndexKeyId != keyId)
+            {
+                throw new InvalidDataException("The passcode index key does not match the dashboard data backup.");
+            }
+
+            if (migratePasscodes || data.PasscodeIndexKeyId is null)
+            {
+                data = data with { PasscodeIndexKeyId = keyId };
+                Save(data);
+            }
+
             return;
         }
 
         var account = new AccountInfo(hasher.HashPassword(new object(), "admin"), NewStamp(), true);
-        data = new DashboardData(1, account, [], [], null, null, null, null, null, null);
+        data = new DashboardData(1, account, [], [], null, null, null, null, null, null,
+            PatronPasscodeMigration: 1);
+        passcodeIndexKey = LoadPasscodeIndexKey(directory, data);
+        data = data with { PasscodeIndexKeyId = Convert.ToHexString(SHA256.HashData(passcodeIndexKey)) };
         Save(data);
     }
 
@@ -79,35 +128,81 @@ public sealed partial class DashboardStore : IDisposable
         }
     }
 
-    public AccountInfo? Authenticate(string username, string password)
+    public StaffIdentity? Authenticate(string username, string password)
     {
         lock (gate)
         {
-            var correctPassword = hasher.VerifyHashedPassword(new object(), data.Account.PasswordHash, password)
+            var staff = (data.StaffAccounts ?? []).FirstOrDefault(item =>
+                string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+            var admin = string.Equals(username, "admin", StringComparison.OrdinalIgnoreCase);
+            var hash = admin ? data.Account.PasswordHash : staff?.PasswordHash ?? dummyPasscodeHash;
+            var correctPassword = hasher.VerifyHashedPassword(new object(), hash, password)
                 != PasswordVerificationResult.Failed;
-            return string.Equals(username, "admin", StringComparison.Ordinal) && correctPassword
-                ? data.Account
+            if (!correctPassword)
+            {
+                return null;
+            }
+
+            if (admin)
+            {
+                return new StaffIdentity("admin", "Admin", data.Account.SecurityStamp, data.Account.ChangeRequired);
+            }
+
+            return staff?.Enabled == true
+                ? new StaffIdentity(staff.Username, "Staff", staff.SecurityStamp, false)
                 : null;
         }
     }
 
-    public void ChangePassword(string currentPassword, string newPassword)
+    public string? GetStaffStamp(string username, string role)
     {
         lock (gate)
         {
-            if (hasher.VerifyHashedPassword(new object(), data.Account.PasswordHash, currentPassword)
-                == PasswordVerificationResult.Failed)
+            if (role == "Admin" && username == "admin")
             {
-                throw new InvalidOperationException("The current password is incorrect.");
+                return data.Account.SecurityStamp;
             }
 
+            return role == "Staff"
+                ? (data.StaffAccounts ?? []).FirstOrDefault(item => item.Enabled
+                    && string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase))?.SecurityStamp
+                : null;
+        }
+    }
+
+    public void ChangePassword(string username, string role, string currentPassword, string newPassword)
+    {
+        lock (gate)
+        {
             if (newPassword.Length < 12)
             {
                 throw new ArgumentException("The new password must be at least 12 characters.");
             }
 
-            var account = new AccountInfo(hasher.HashPassword(new object(), newPassword), NewStamp(), false);
-            Commit(data with { Account = account });
+            if (role == "Admin" && username == "admin")
+            {
+                if (hasher.VerifyHashedPassword(new object(), data.Account.PasswordHash, currentPassword)
+                    == PasswordVerificationResult.Failed)
+                {
+                    throw new InvalidOperationException("The current password is incorrect.");
+                }
+
+                var account = new AccountInfo(hasher.HashPassword(new object(), newPassword), NewStamp(), false);
+                Commit(data with { Account = account });
+                return;
+            }
+
+            var staff = (data.StaffAccounts ?? []).FirstOrDefault(item => item.Enabled
+                && string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
+            if (role != "Staff" || staff is null
+                || hasher.VerifyHashedPassword(new object(), staff.PasswordHash, currentPassword)
+                    == PasswordVerificationResult.Failed)
+            {
+                throw new InvalidOperationException("The current password is incorrect.");
+            }
+
+            var updated = staff with { PasswordHash = hasher.HashPassword(new object(), newPassword), SecurityStamp = NewStamp() };
+            Commit(data with { StaffAccounts = data.StaffAccounts!.Select(item => item == staff ? updated : item).ToArray() });
         }
     }
 
@@ -142,6 +237,12 @@ public sealed partial class DashboardStore : IDisposable
                 PendingPatronExtensions = data.PendingPatronExtensions is null
                     ? null
                     : (PendingPatronExtension[])data.PendingPatronExtensions.Clone(),
+                StaffAccounts = data.StaffAccounts is null
+                    ? null
+                    : (StaffAccount[])data.StaffAccounts.Clone(),
+                Preferences = data.Preferences is null
+                    ? null
+                    : data.Preferences with { NotificationEmails = (string[])data.Preferences.NotificationEmails.Clone() },
                 Hours = data.Hours is null ? null : data.Hours with
                 {
                     Weekly = (WeeklyHours[])data.Hours.Weekly.Clone(),
@@ -326,13 +427,7 @@ public sealed partial class DashboardStore : IDisposable
 
     public void AddPublicLogin(string username, string passcode)
     {
-        ArgumentNullException.ThrowIfNull(username);
-        username = username.Trim();
-        if (username.Length is < 1 or > 64 || username.Any(char.IsControl))
-        {
-            throw new ArgumentException("Enter a username of 1 to 64 characters.");
-        }
-
+        username = ValidatePublicUsername(username);
         ValidatePasscode(passcode);
         lock (gate)
         {
@@ -343,8 +438,10 @@ public sealed partial class DashboardStore : IDisposable
             }
 
             var credit = data.DefaultPrintCreditCents ?? 0;
+            var index = GetPasscodeIndex(passcode);
+            EnsureUniquePasscode(index, null);
             var login = new PublicLogin(Guid.NewGuid(), username,
-                hasher.HashPassword(new object(), passcode), credit, true);
+                hasher.HashPassword(new object(), passcode), credit, true, PasscodeIndex: index);
             var entry = new PrintCreditEntry(Guid.NewGuid(), login.Id, DateTimeOffset.UtcNow, "Starting credit", credit);
             Commit(data with
             {
@@ -360,8 +457,11 @@ public sealed partial class DashboardStore : IDisposable
         lock (gate)
         {
             var login = FindPublicLogin(loginId);
+            EnsurePublicLoginAvailable(login);
+            var index = GetPasscodeIndex(passcode);
+            EnsureUniquePasscode(index, loginId);
             var logins = (data.PublicLogins ?? []).Select(item => item.Id == loginId
-                ? item with { PasscodeHash = hasher.HashPassword(new object(), passcode) }
+                ? item with { PasscodeHash = hasher.HashPassword(new object(), passcode), PasscodeIndex = index }
                 : item).ToArray();
             var sessions = data.PatronSessions?.Select(item =>
                 item.LoginId == login.Id && item.Status == PatronSessionStatus.Reserved
@@ -377,6 +477,7 @@ public sealed partial class DashboardStore : IDisposable
         lock (gate)
         {
             var login = FindPublicLogin(loginId);
+            EnsurePublicLoginAvailable(login);
             ReplacePublicLogin(login with { Enabled = enabled });
         }
     }
@@ -392,6 +493,7 @@ public sealed partial class DashboardStore : IDisposable
         {
             RefreshPatronCredits(DateTimeOffset.UtcNow);
             var login = FindPublicLogin(loginId);
+            EnsurePublicLoginAvailable(login);
             if (!string.Equals(login.Username, username.Trim(), StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException("The selected username does not match the login.");
@@ -453,6 +555,26 @@ public sealed partial class DashboardStore : IDisposable
         }
     }
 
+    private static string ValidatePublicUsername(string username)
+    {
+        ArgumentNullException.ThrowIfNull(username);
+        username = username.Trim();
+        if (username.Length is < 1 or > 64 || username.Any(char.IsControl))
+        {
+            throw new ArgumentException("Enter a username of 1 to 64 characters.");
+        }
+
+        return username;
+    }
+
+    private static void EnsurePublicLoginAvailable(PublicLogin login)
+    {
+        if (login.Deleted)
+        {
+            throw new InvalidOperationException("Public login not found.");
+        }
+    }
+
     private ManualSession FindSession(Guid id)
     {
         return data.Sessions.FirstOrDefault(item => item.Id == id)
@@ -501,6 +623,21 @@ public sealed partial class DashboardStore : IDisposable
             || value.DefaultSessionMinutes <= 0 || value.DefaultPrintCreditCents < 0)
         {
             throw new InvalidDataException("The dashboard data file is invalid or has an unsupported version.");
+        }
+
+        var staff = value.StaffAccounts ?? [];
+        if (staff.Any(item => item is null || string.IsNullOrWhiteSpace(item.Username)
+                || item.Username.Length > 64 || item.Username.Any(char.IsControl)
+                || item.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(item.PasswordHash) || string.IsNullOrWhiteSpace(item.SecurityStamp))
+            || staff.Select(item => item.Username).Distinct(StringComparer.OrdinalIgnoreCase).Count() != staff.Length)
+        {
+            throw new InvalidDataException("The dashboard data file contains invalid staff accounts.");
+        }
+
+        if (value.Preferences is not null && !ArePreferencesValid(value.Preferences))
+        {
+            throw new InvalidDataException("The dashboard data file contains invalid dashboard preferences.");
         }
 
         if (value.Workstations.Any(item => item is null || item.Id == Guid.Empty
@@ -557,8 +694,13 @@ public sealed partial class DashboardStore : IDisposable
         var entries = value.PrintCreditEntries ?? [];
         if (logins.Any(item => item is null || item.Id == Guid.Empty
                 || string.IsNullOrWhiteSpace(item.Username) || item.Username.Length > 64
-                || item.Username.Any(char.IsControl) || string.IsNullOrWhiteSpace(item.PasscodeHash)
-                || item.PrintCreditCents < 0)
+                || item.Username.Any(char.IsControl)
+                || (item.PasscodeHash is not null && string.IsNullOrWhiteSpace(item.PasscodeHash))
+                || (item.PasscodeHash is null && item.PasscodeIndex is not null)
+                || item.PrintCreditCents < 0 || (item.Deleted && item.Enabled)
+                || (item.PasscodeIndex is not null && (item.PasscodeIndex.Length != 64
+                    || !item.PasscodeIndex.All(Uri.IsHexDigit)
+                    || item.PasscodeIndex != item.PasscodeIndex.ToUpperInvariant())))
             || logins.Select(item => item.Id).Distinct().Count() != logins.Length
             || logins.Select(item => item.Username).Distinct(StringComparer.OrdinalIgnoreCase).Count() != logins.Length
             || entries.Any(item => item is null || item.Id == Guid.Empty || item.AmountCents < 0
@@ -567,6 +709,15 @@ public sealed partial class DashboardStore : IDisposable
             || entries.Select(item => item.Id).Distinct().Count() != entries.Length)
         {
             throw new InvalidDataException("The dashboard data file contains invalid public login records.");
+        }
+
+        if (value.PatronPasscodeMigration is not (null or 1)
+            || (value.PasscodeIndexKeyId is not null && (value.PasscodeIndexKeyId.Length != 64
+                || !value.PasscodeIndexKeyId.All(Uri.IsHexDigit)))
+            || value.PatronSignInMode is not (null or "both" or "username" or "passcode")
+            || (value.PatronSignInMode == "passcode" && !PasscodeAccountsReady(logins)))
+        {
+            throw new InvalidDataException("The dashboard data file contains invalid patron sign-in settings.");
         }
 
         ValidatePatronSessions(value);

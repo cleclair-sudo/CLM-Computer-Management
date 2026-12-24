@@ -20,6 +20,11 @@ public sealed class WorkstationsModel(DashboardStore store, AgentStatus status) 
 
     public IActionResult OnPostAdd(string? name)
     {
+        if (!User.IsInRole("Admin"))
+        {
+            return Forbid();
+        }
+
         try
         {
             store.AddWorkstation(name ?? "");
@@ -39,6 +44,11 @@ public sealed class WorkstationsModel(DashboardStore store, AgentStatus status) 
 
     public IActionResult OnPostStart(Guid workstationId)
     {
+        if (!User.IsInRole("Admin"))
+        {
+            return Forbid();
+        }
+
         try
         {
             store.StartSession(workstationId);

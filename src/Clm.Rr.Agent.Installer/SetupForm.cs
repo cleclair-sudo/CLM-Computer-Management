@@ -1,4 +1,5 @@
 using Clm.Rr.Agent;
+using System.Text.Json;
 
 namespace Clm.Rr.Agent.Installer;
 
@@ -8,6 +9,9 @@ internal sealed class SetupForm : Form
     private readonly TextBox workstation = new() { Dock = DockStyle.Fill };
     private readonly TextBox key = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
     private readonly Button install = new() { Text = "Install or update connection", AutoSize = true };
+    private readonly Label keyLabel;
+    private string? savedUrl;
+    private Guid savedWorkstation;
 
     public SetupForm()
     {
@@ -33,13 +37,13 @@ internal sealed class SetupForm : Form
         });
         AddField(layout, "Dashboard HTTPS URL", url);
         AddField(layout, "Workstation ID", workstation);
-        AddField(layout, "Agent key", key);
+        keyLabel = AddField(layout, "Agent key", key);
         var trust = new Button { Text = "Install trusted authority...", AutoSize = true, Anchor = AnchorStyles.Left };
         trust.Click += (_, _) => AuthorityTrustForm.ShowSetup(this);
         layout.Controls.Add(trust);
         layout.Controls.Add(new Label
         {
-            Text = "Create the ID and key in Workstations > Agent setup. Running setup again replaces the connection details.",
+            Text = "Create the ID and key in Workstations > Agent setup. Updates can keep the existing key.",
             AutoSize = true,
             MaximumSize = new Size(470, 0)
         });
@@ -48,12 +52,39 @@ internal sealed class SetupForm : Form
         layout.Controls.Add(install);
         Controls.Add(layout);
         AcceptButton = install;
+        Shown += (_, _) => LoadExistingConfiguration();
     }
 
-    private static void AddField(TableLayoutPanel layout, string label, Control field)
+    private void LoadExistingConfiguration()
     {
-        layout.Controls.Add(new Label { Text = label, AutoSize = true, Margin = new Padding(3, 8, 3, 0) });
+        try
+        {
+            var config = AgentConfig.Load();
+            savedUrl = config.ServerUrl;
+            savedWorkstation = config.WorkstationId;
+            url.Text = config.ServerUrl;
+            workstation.Text = config.WorkstationId.ToString();
+            keyLabel.Text = "New agent key (leave blank to keep the current key)";
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            // A new installation has no saved configuration yet.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+            or System.Security.Cryptography.CryptographicException or System.Security.SecurityException or JsonException)
+        {
+            install.Enabled = false;
+            MessageBox.Show(this, $"Could not load the saved agent configuration: {ex.Message}",
+                "Setup unavailable", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private static Label AddField(TableLayoutPanel layout, string label, Control field)
+    {
+        var heading = new Label { Text = label, AutoSize = true, Margin = new Padding(3, 8, 3, 0) };
+        layout.Controls.Add(heading);
         layout.Controls.Add(field);
+        return heading;
     }
 
     private void InstallClick(object? sender, EventArgs e)
@@ -64,10 +95,8 @@ internal sealed class SetupForm : Form
             return;
         }
 
-        var config = new AgentConfig(url.Text.Trim(), id, key.Text.Trim());
         try
         {
-            AgentConfig.Validate(config);
             var guest = GuestAccount.Find();
             if (GuestSessions.Find().Length != 0)
             {
@@ -96,6 +125,20 @@ internal sealed class SetupForm : Form
                     throw new InvalidOperationException("Another CLM agent setup is already running.");
                 }
 
+                var agentKey = key.Text.Trim();
+                if (agentKey.Length == 0 && savedUrl is not null)
+                {
+                    var current = AgentConfig.Load();
+                    if (current.ServerUrl != savedUrl || current.WorkstationId != savedWorkstation)
+                    {
+                        throw new InvalidOperationException("The saved connection changed. Reopen setup before updating.");
+                    }
+
+                    agentKey = current.Key;
+                }
+
+                var config = new AgentConfig(url.Text.Trim(), id, agentKey);
+                AgentConfig.Validate(config);
                 updated = AgentInstaller.Install(config);
                 AgentInstaller.EnsureTrayInstalled();
                 PatronStartup.Install(guest);
@@ -131,7 +174,7 @@ internal sealed class SetupForm : Form
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
             or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
             or System.ServiceProcess.TimeoutException or System.Security.Cryptography.CryptographicException
-            or System.Security.SecurityException)
+            or System.Security.SecurityException or JsonException)
         {
             MessageBox.Show(this, ex.Message, "Installation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

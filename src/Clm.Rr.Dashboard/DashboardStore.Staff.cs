@@ -1,0 +1,70 @@
+namespace Clm.Rr.Dashboard;
+
+public sealed partial class DashboardStore
+{
+    public (string Username, bool Enabled)[] GetStaffAccounts()
+    {
+        lock (gate)
+        {
+            return (data.StaffAccounts ?? []).Select(item => (item.Username, item.Enabled)).ToArray();
+        }
+    }
+
+    public void AddStaffAccount(string username, string password)
+    {
+        username = username.Trim();
+        if (username.Length is < 1 or > 64 || username.Any(char.IsControl)
+            || username.Equals("admin", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Enter a staff username of 1 to 64 characters other than admin.");
+        }
+
+        if (password.Length is < 12 or > 1024)
+        {
+            throw new ArgumentException("Staff passwords must be 12 to 1024 characters.");
+        }
+
+        lock (gate)
+        {
+            var accounts = data.StaffAccounts ?? [];
+            if (accounts.Any(item => item.Username.Equals(username, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new InvalidOperationException("That staff username already exists.");
+            }
+
+            var account = new StaffAccount(username, hasher.HashPassword(new object(), password), NewStamp(), true);
+            Commit(data with { StaffAccounts = [.. accounts, account] });
+        }
+    }
+
+    public void SetStaffEnabled(string username, bool enabled)
+    {
+        lock (gate)
+        {
+            var accounts = data.StaffAccounts ?? [];
+            var account = accounts.FirstOrDefault(item =>
+                item.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("Staff account not found.");
+            var updated = account with { Enabled = enabled, SecurityStamp = NewStamp() };
+            Commit(data with { StaffAccounts = accounts.Select(item => item == account ? updated : item).ToArray() });
+        }
+    }
+
+    public void ResetStaffPassword(string username, string password)
+    {
+        if (password.Length is < 12 or > 1024)
+        {
+            throw new ArgumentException("Staff passwords must be 12 to 1024 characters.");
+        }
+
+        lock (gate)
+        {
+            var accounts = data.StaffAccounts ?? [];
+            var account = accounts.FirstOrDefault(item =>
+                item.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("Staff account not found.");
+            var updated = account with { PasswordHash = hasher.HashPassword(new object(), password), SecurityStamp = NewStamp() };
+            Commit(data with { StaffAccounts = accounts.Select(item => item == account ? updated : item).ToArray() });
+        }
+    }
+}

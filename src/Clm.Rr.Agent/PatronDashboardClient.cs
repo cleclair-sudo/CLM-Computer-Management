@@ -27,6 +27,24 @@ internal sealed class PatronDashboardClient : IDisposable
         return SendAsync("reserve", new PatronReservationRequest(id, username, passcode), cancellationToken);
     }
 
+    public async Task<string> SignInModeAsync(CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(new Uri(endpoint, "settings"), cancellationToken);
+        if (response.StatusCode == HttpStatusCode.NotFound)
+        {
+            return "both";
+        }
+
+        response.EnsureSuccessStatusCode();
+        var settings = await response.Content.ReadFromJsonAsync<PatronSignInSettings>(cancellationToken);
+        if (settings?.SignInMode is not ("both" or "username" or "passcode"))
+        {
+            throw new InvalidDataException("The dashboard returned an invalid patron sign-in mode.");
+        }
+
+        return settings.SignInMode;
+    }
+
     public Task<PatronSessionResult?> StartAsync(Guid id, CancellationToken cancellationToken)
     {
         return SendAsync("start", new PatronSessionRequest(id), cancellationToken);

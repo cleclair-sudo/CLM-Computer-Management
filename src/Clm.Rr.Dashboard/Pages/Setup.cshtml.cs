@@ -1,9 +1,12 @@
 using System.Globalization;
+using System.Text;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.VisualBasic.FileIO;
 
 namespace Clm.Rr.Dashboard.Pages;
 
+[RequestSizeLimit(40 * 1024)]
 public sealed class SetupModel(DashboardStore store) : PageModel
 {
     public OpeningHours? Hours { get; private set; }
@@ -12,6 +15,11 @@ public sealed class SetupModel(DashboardStore store) : PageModel
     public int DefaultSessionMinutes { get; private set; }
     public long DefaultPrintCreditCents { get; private set; }
     public PublicLogin[] PublicLogins { get; private set; } = [];
+    public DashboardPreferences Preferences { get; private set; } = null!;
+    public string PatronSignInMode { get; private set; } = "both";
+    public HashSet<Guid> DuplicatePasscodes { get; private set; } = [];
+    [BindProperty(SupportsGet = true)]
+    public string? Search { get; set; }
 
     public void OnGet()
     {
@@ -19,10 +27,154 @@ public sealed class SetupModel(DashboardStore store) : PageModel
         Hours = data.Hours;
         DefaultSessionMinutes = data.DefaultSessionMinutes ?? 60;
         DefaultPrintCreditCents = data.DefaultPrintCreditCents ?? 0;
-        PublicLogins = data.PublicLogins ?? [];
+        PublicLogins = (data.PublicLogins ?? []).Where(item => !item.Deleted
+            && (string.IsNullOrWhiteSpace(Search)
+                || item.Username.Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).ToArray();
+        DuplicatePasscodes = (data.PublicLogins ?? []).Where(item => !item.Deleted && item.PasscodeIndex is not null)
+            .GroupBy(item => item.PasscodeIndex, StringComparer.Ordinal)
+            .Where(group => group.Count() > 1)
+            .SelectMany(group => group.Select(item => item.Id)).ToHashSet();
+        Preferences = store.GetPreferences();
+        PatronSignInMode = store.GetPatronSignInMode();
         Weekly = Hours?.Weekly ?? Enum.GetValues<DayOfWeek>()
             .Select(day => new WeeklyHours(day, new OpenWindow(true, new TimeOnly(9, 0), new TimeOnly(17, 0))))
             .ToArray();
+    }
+
+    public IActionResult OnGetExport()
+    {
+        var names = (store.GetSnapshot().PublicLogins ?? []).Where(item => !item.Deleted)
+            .OrderBy(item => item.Username, StringComparer.OrdinalIgnoreCase);
+        var csv = new StringBuilder("Username\r\n");
+        foreach (var login in names)
+        {
+            var username = login.Username;
+            if (username.Length > 0 && "=+-@".Contains(username[0]))
+            {
+                username = "'" + username;
+            }
+
+            csv.Append('"').Append(username.Replace("\"", "\"\"")).Append("\"\r\n");
+        }
+
+        return File(Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(csv.ToString())).ToArray(),
+            "text/csv; charset=utf-8", "patron-usernames.csv");
+    }
+
+    public IActionResult OnPostImport(IFormFile? csv, bool assignMissing)
+    {
+        if (csv is null || csv.Length == 0 || csv.Length > 32 * 1024)
+        {
+            TempData["Error"] = "Choose a CSV file no larger than 32 KB.";
+            return RedirectToPage();
+        }
+
+        try
+        {
+            using var reader = new StreamReader(csv.OpenReadStream(), new UTF8Encoding(false, true), true);
+            using var parser = new TextFieldParser(reader) { TextFieldType = FieldType.Delimited, HasFieldsEnclosedInQuotes = true };
+            parser.SetDelimiters(",");
+            var header = parser.ReadFields();
+            if (header is null || header.Length != 2
+                || !header[0].Trim().Equals("username", StringComparison.OrdinalIgnoreCase)
+                || !(header[1].Trim().Equals("passcode", StringComparison.OrdinalIgnoreCase)
+                    || header[1].Trim().Equals("password", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ArgumentException("The CSV must start with Username,Passcode or Username,Password.");
+            }
+
+            var rows = new List<(string Username, string Passcode)>();
+            while (!parser.EndOfData)
+            {
+                var fields = parser.ReadFields();
+                if (fields is null || fields.Length != 2 || rows.Count >= 200)
+                {
+                    throw new ArgumentException("Each row needs a username and passcode; import at most 200 rows.");
+                }
+
+                rows.Add((fields[0], fields[1].Trim()));
+            }
+
+            var result = store.ImportPublicLogins(rows, assignMissing);
+            TempData["Message"] = $"Added {result.Added} accounts; assigned {result.Updated} passcodes; skipped {result.Skipped} existing or duplicate usernames.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or MalformedLineException
+            or DecoderFallbackException)
+        {
+            TempData["Error"] = $"Could not import CSV: {ex.Message}";
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostPatronSignInMode(string? mode)
+    {
+        try
+        {
+            store.SetPatronSignInMode(mode ?? "");
+            TempData["Message"] = "Patron sign-in mode saved. Workstations may take up to 15 seconds to update.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostRenamePublicLogin(Guid loginId, string? username)
+    {
+        try
+        {
+            store.RenamePublicLogin(loginId, username ?? "");
+            TempData["Message"] = "Patron username updated.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostDeletePublicLogin(Guid loginId, bool confirm)
+    {
+        if (!confirm)
+        {
+            TempData["Error"] = "Confirm deletion before deleting the patron account.";
+            return RedirectToPage();
+        }
+
+        try
+        {
+            store.DeletePublicLogin(loginId);
+            TempData["Message"] = "Patron account deleted. Its history and username are retained.";
+        }
+        catch (InvalidOperationException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostPreferences(string? theme, string? emails, bool workstationOffline,
+        bool agentErrors, bool dashboardErrors)
+    {
+        var addresses = (emails ?? "").Split([',', '\n', '\r'], StringSplitOptions.RemoveEmptyEntries
+            | StringSplitOptions.TrimEntries);
+        try
+        {
+            store.SetPreferences(new DashboardPreferences(theme ?? "", addresses,
+                workstationOffline, agentErrors, dashboardErrors));
+            TempData["Message"] = "Dashboard preferences saved. Email delivery is not yet available.";
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
     }
 
     public IActionResult OnPostWeekly(List<HoursInput> days)

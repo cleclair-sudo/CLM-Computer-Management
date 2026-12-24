@@ -10,8 +10,8 @@ session controls. **They have not been validated and must not be used to
 protect public computers or patron data.**
 
 The experimental patron screen starts after Windows sign-in to the existing
-local, non-administrator `LIBRARY GUEST` account. It accepts a username and
-six-digit passcode created under Public Logins in the dashboard. Before
+local, non-administrator `LIBRARY GUEST` account. Depending on the dashboard
+setting, it accepts a username, a six-digit passcode, or both. Before
 sign-in it shows a centered sign-in box over a black background; during a
 session the desktop and session controls are visible. The guest account runs a
 supervisor that reopens the screen if it closes, and Windows Task Scheduler is
@@ -128,8 +128,14 @@ from the library network and connect to `https://SERVER_IP:5443`. The server
 certificate authority must first be verified and trusted on each client as
 described below.
 
-Add workstation names under **Workstations**. Staff can open and close
-manual records and enter total pages on **Reports**. The dashboard calculates
+Administrators add individual staff logins under **Setup > Staff accounts**.
+Staff can view reported patron sessions, request logoff, and manage print
+balances; Setup, Reports, staff accounts, and agent setup require admin access.
+Disabling a staff account or resetting its password invalidates its existing
+dashboard sessions. Staff can change their own passwords.
+
+Administrators add workstation names under **Workstations**, open and close
+manual records, and enter total pages on **Reports**. The dashboard calculates
 the charge at $0.30 per page, or staff can type a charge directly. Clear the
 manual charge field and save it to return to the page-based calculation.
 The dashboard does not record or process payments.
@@ -145,11 +151,44 @@ hours. Special hours replace the regular schedule for that date. Hours must
 begin and end on the same day. The experimental sign-in path checks these
 hours before starting a new session.
 
-Add printed-card usernames and six-digit passcodes in **Setup & Settings**.
-Passcodes are stored as hashes and cannot be viewed again. Staff can search
-for a username under **Public Logins** to add credit or record print charges;
-charges cannot make the balance negative. New cards receive the configured
-starting print credit.
+**On the first launch after this upgrade, existing patron passcode hashes are
+removed.** Patron usernames, balances, account status, and history are kept;
+pending reservations are cancelled, but active sessions are not ended.
+Administrator and staff passwords are unaffected. Backups made before the
+upgrade still contain the old password hashes and should be kept private.
+
+Add patron usernames and six-digit passcodes in **Setup** individually or
+import a UTF-8 CSV with the header `Username,Passcode` or
+`Username,Password`, up to 200 rows and 32 KB at a time. Keep leading zeros
+in passcodes. Existing usernames are skipped unless the import option to
+assign missing passcodes is selected; that option does not overwrite existing
+passcodes. Passcodes cannot be viewed or exported. Username exports are CSV;
+names that start with `=`, `+`, `-`, or `@` receive a leading apostrophe to
+protect spreadsheet users. Keep CSV files containing passcodes private.
+
+Administrators can search, rename, disable, and delete patron accounts in
+Setup. Deleted accounts retain their history and reserve the username; an
+active session must end before its account can be deleted. Staff can search
+for an account under **Print balances** to add credit or record print charges;
+charges cannot make the balance negative. New accounts receive the configured
+starting print credit. Set the patron sign-in mode in **Setup** to require
+both username and passcode, username only, or passcode only. Username-only and
+six-digit passcode-only sign-in are weaker than requiring both. Before choosing
+passcode-only, assign every non-deleted account, including disabled accounts,
+a unique passcode. Setup marks missing and duplicate passcodes. Users cannot
+sign in with an unassigned passcode in a mode that requires one. Changing modes
+cancels pending reservations but does not end active sessions.
+
+Update the Windows agent and patron screen to use the selected mode. Older
+workstation software still displays both fields and may require entries in
+both; the dashboard enforces the selected mode. Back up
+`passcode-index.key` together with its matching dashboard data; losing or
+mixing up the key prevents the dashboard from starting. Keep the key and
+backups private.
+
+Setup includes dashboard color choices and notification recipients and event
+preferences. These notification settings are saved only; email delivery is
+not implemented and no alerts are sent.
 
 The experimental agent uses these cards for guest sign-in and session limits.
 Disconnect and extension requests require the agent to check in. These flows,
@@ -207,8 +246,9 @@ remains even if agent installation is cancelled or fails. Then enter the
 HTTPS URL, workstation ID, and one-time agent key.
 
 The installer copies the agent under Program Files and creates an automatic
-LocalSystem service. Running setup again replaces the HTTPS URL, workstation
-ID, agent key, and agent executable. It starts the service after setup. It
+LocalSystem service. On updates, setup fills in the saved HTTPS URL and
+workstation ID. Leave the key blank to keep the existing key, or enter a new
+one to replace it. Setup replaces the agent executable and starts the service. It
 does not erase the staff password, diagnostic logs, or Windows profiles. Incomplete or
 unexpected installations are not overwritten. If setup fails, check the
 reported error and the service before retrying.

@@ -40,6 +40,10 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AuthorizeFolder("/");
     options.Conventions.AllowAnonymousToPage("/Login");
     options.Conventions.AllowAnonymousToPage("/Error");
+    options.Conventions.AuthorizePage("/Setup", "Admin");
+    options.Conventions.AuthorizePage("/Reports", "Admin");
+    options.Conventions.AuthorizePage("/AgentSetup", "Admin");
+    options.Conventions.AuthorizePage("/StaffAccounts", "Admin");
 });
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -56,7 +60,9 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
         {
             var store = context.HttpContext.RequestServices.GetRequiredService<DashboardStore>();
             var stamp = context.Principal?.FindFirstValue("security_stamp");
-            if (stamp != store.GetAccount().SecurityStamp)
+            var username = context.Principal?.Identity?.Name;
+            var role = context.Principal?.FindFirstValue(ClaimTypes.Role);
+            if (username is null || role is null || stamp is null || stamp != store.GetStaffStamp(username, role))
             {
                 context.RejectPrincipal();
             }
@@ -64,7 +70,8 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
             return Task.CompletedTask;
         };
     });
-builder.Services.AddAuthorization();
+builder.Services.AddAuthorization(options =>
+    options.AddPolicy("Admin", policy => policy.RequireRole("Admin")));
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;

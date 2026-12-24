@@ -27,6 +27,48 @@
     <div class="notice notice-error" role="alert">@error</div>
 }
 <section class="card">
+    <h2>Appearance and notifications</h2>
+    <p>Email delivery is not available yet. These recipients and event choices are saved for a future update; no emails will be sent.</p>
+    <form method="post" asp-page-handler="Preferences" class="stack">
+        <div>
+            <label for="theme">Dashboard color</label>
+            <select id="theme" name="theme">
+                <option value="teal" selected="@(Model.Preferences.Theme == "teal")">Teal</option>
+                <option value="blue" selected="@(Model.Preferences.Theme == "blue")">Blue</option>
+                <option value="purple" selected="@(Model.Preferences.Theme == "purple")">Purple</option>
+            </select>
+        </div>
+        <div>
+            <label for="emails">Notification email addresses, separated by commas or new lines</label>
+            <textarea id="emails" name="emails" rows="3" maxlength="13000">@string.Join("\n", Model.Preferences.NotificationEmails)</textarea>
+        </div>
+        <label><input type="checkbox" name="workstationOffline" value="true" checked="@Model.Preferences.WorkstationOffline" /> Workstation offline</label>
+        <label><input type="checkbox" name="agentErrors" value="true" checked="@Model.Preferences.AgentErrors" /> Agent or session errors</label>
+        <label><input type="checkbox" name="dashboardErrors" value="true" checked="@Model.Preferences.DashboardErrors" /> Dashboard errors</label>
+        <button class="button button-primary" type="submit">Save preferences</button>
+    </form>
+</section>
+<section class="card">
+    <h2>Patron sign-in</h2>
+    <p>
+        Username-only and six-digit passcode-only sign-in are weaker than requiring both.
+        For passcode-only mode, every patron account must have a unique new passcode, including disabled accounts.
+        Existing patron passcodes are cleared once on upgrade; assign new ones below.
+        Update workstation agents and patron screens to use the selected mode.
+    </p>
+    <form method="post" asp-page-handler="PatronSignInMode" class="inline-form">
+        <div>
+            <label for="patron-mode">Required sign-in details</label>
+            <select id="patron-mode" name="mode">
+                <option value="both" selected="@(Model.PatronSignInMode == "both")">Username and passcode</option>
+                <option value="username" selected="@(Model.PatronSignInMode == "username")">Username only</option>
+                <option value="passcode" selected="@(Model.PatronSignInMode == "passcode")">Passcode only</option>
+            </select>
+        </div>
+        <button class="button button-primary" type="submit">Save sign-in mode</button>
+    </form>
+</section>
+<section class="card">
     <h2>Public login defaults</h2>
     <p>
         New patron sessions use these defaults. Credit is intended to reset when a used login becomes
@@ -47,11 +89,22 @@
     </form>
 </section>
 <section class="card">
-    <h2>Public login cards</h2>
+    <h2>Patron accounts</h2>
     <p>
-        Add the username and six-digit passcode printed on each card. Passcodes cannot be viewed
-        after they are saved. Workstation sign-in is experimental.
+        Add individual accounts or import a CSV with Username and Passcode (or Password) columns. Passcodes are
+        six digits and cannot be viewed after saving. Imports skip existing usernames unless you choose to
+        assign passcodes to accounts that do not have one. Deleted usernames are always skipped.
     </p>
+    <form method="post" asp-page-handler="Import" enctype="multipart/form-data" class="inline-form">
+        <div class="field-grow">
+            <label for="csv">Import CSV (up to 200 accounts, 32 KB)</label>
+            <input id="csv" name="csv" type="file" accept=".csv,text/csv" required />
+            <label><input type="checkbox" name="assignMissing" value="true" /> Assign passcodes to existing accounts that do not have one</label>
+        </div>
+        <button class="button" type="submit">Import accounts</button>
+        <a class="button" asp-page-handler="Export">Export usernames</a>
+    </form>
+    <p class="hint">Exports contain usernames only. A leading apostrophe protects spreadsheet formula-like usernames.</p>
     <form method="post" asp-page-handler="AddPublicLogin" class="inline-form">
         <div class="field-grow">
             <label for="public-username">Username</label>
@@ -64,9 +117,17 @@
         </div>
         <button class="button button-primary" type="submit">Add login</button>
     </form>
+    <form method="get" class="inline-form">
+        <div class="field-grow">
+            <label for="search">Search patron usernames</label>
+            <input id="search" name="Search" value="@Model.Search" maxlength="64" />
+        </div>
+        <button class="button" type="submit">Search</button>
+        <a asp-page="/Setup">Clear</a>
+    </form>
     @if (Model.PublicLogins.Length == 0)
     {
-        <div class="empty">No public logins added yet.</div>
+        <div class="empty">No matching patron accounts.</div>
     }
     else
     {
@@ -76,7 +137,10 @@
                     <tr>
                         <th>Username</th>
                         <th>Status</th>
+                        <th>Passcode</th>
+                        <th>Rename</th>
                         <th>Change passcode</th>
+                        <th></th>
                         <th></th>
                     </tr>
                 </thead>
@@ -86,6 +150,27 @@
                         <tr>
                             <td>@login.Username</td>
                             <td>@(login.Enabled ? "Enabled" : "Disabled")</td>
+                            <td>
+                                @if (login.PasscodeHash is null)
+                                {
+                                    <span>Not assigned</span>
+                                }
+                                else if (Model.DuplicatePasscodes.Contains(login.Id))
+                                {
+                                    <span>Duplicate; choose a unique passcode</span>
+                                }
+                                else
+                                {
+                                    <span>Assigned</span>
+                                }
+                            </td>
+                            <td>
+                                <form method="post" asp-page-handler="RenamePublicLogin" class="charge-form">
+                                    <input type="hidden" name="loginId" value="@login.Id" />
+                                    <input aria-label="New username for @login.Username" name="username" maxlength="64" required />
+                                    <button class="button button-small" type="submit">Rename</button>
+                                </form>
+                            </td>
                             <td>
                                 <form method="post" asp-page-handler="PublicPasscode" class="charge-form">
                                     <input type="hidden" name="loginId" value="@login.Id" />
@@ -100,6 +185,13 @@
                                     <input type="hidden" name="loginId" value="@login.Id" />
                                     <input type="hidden" name="enabled" value="@(!login.Enabled)" />
                                     <button class="button button-small" type="submit">@(login.Enabled ? "Disable" : "Enable")</button>
+                                </form>
+                            </td>
+                            <td>
+                                <form method="post" asp-page-handler="DeletePublicLogin">
+                                    <input type="hidden" name="loginId" value="@login.Id" />
+                                    <label><input type="checkbox" name="confirm" value="true" required /> Confirm</label>
+                                    <button class="button button-small" type="submit">Delete</button>
                                 </form>
                             </td>
                         </tr>

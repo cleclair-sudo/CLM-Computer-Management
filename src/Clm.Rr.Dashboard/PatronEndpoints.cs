@@ -47,11 +47,13 @@ internal static class PatronEndpoints
         });
 
         var routes = app.MapGroup(Prefix).AllowAnonymous();
+        routes.MapGet("/settings", (DashboardStore store) =>
+            Results.Ok(new PatronSignInSettings(store.GetPatronSignInMode())));
         routes.MapPost("/reserve", (HttpContext context, DashboardStore store, PatronReservationRequest request) =>
         {
             if (request.RequestId == Guid.Empty || request.Username is null || request.Passcode is null
-                || request.Username.Length is < 1 or > 64 || request.Username.Any(char.IsControl)
-                || request.Passcode.Length > 1024)
+                || request.Username.Length > 64 || request.Username.Any(char.IsControl)
+                || request.Passcode.Length > 6 || request.Passcode.Any(ch => ch < '0' || ch > '9'))
             {
                 return Results.BadRequest();
             }

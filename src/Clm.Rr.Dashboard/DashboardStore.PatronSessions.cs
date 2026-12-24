@@ -30,20 +30,32 @@ public sealed partial class DashboardStore
                 throw new InvalidOperationException("The login is unavailable.");
             }
 
-            var login = (data.PublicLogins ?? []).FirstOrDefault(item =>
-                string.Equals(item.Username, username.Trim(), StringComparison.OrdinalIgnoreCase));
+            var mode = data.PatronSignInMode ?? "both";
+            var validUsername = username.Length is > 0 and <= 64 && !username.Any(char.IsControl);
+            var validPasscode = passcode.Length == 6 && passcode.All(ch => ch >= '0' && ch <= '9');
+            var index = mode == "passcode" && validPasscode ? GetPasscodeIndex(passcode) : null;
+            var login = mode == "passcode"
+                ? (data.PublicLogins ?? []).FirstOrDefault(item => !item.Deleted && item.PasscodeIndex == index
+                    && index is not null)
+                : (data.PublicLogins ?? []).FirstOrDefault(item => !item.Deleted
+                    && string.Equals(item.Username, username.Trim(), StringComparison.OrdinalIgnoreCase));
             var locks = data.PatronLoginLocks ?? [];
             var loginLock = login is null ? null : locks.FirstOrDefault(item => item.LoginId == login.Id);
             var loginLocked = loginLock?.LockedUntil is DateTimeOffset until && until > now;
-            var validInput = username.Length <= 64 && passcode.Length == 6
-                && passcode.All(ch => ch >= '0' && ch <= '9');
-            var hash = login is not null && login.Enabled && !loginLocked
+            var validInput = mode switch
+            {
+                "username" => validUsername,
+                "passcode" => validPasscode,
+                _ => validUsername && validPasscode
+            };
+            var hash = login is not null && login.Enabled && !loginLocked && login.PasscodeHash is not null
                 ? login.PasscodeHash
                 : dummyPasscodeHash;
-            var checkedPasscode = validInput ? passcode : "invalid";
+            var checkedPasscode = validPasscode ? passcode : "invalid";
             var verified = hasher.VerifyHashedPassword(new object(), hash, checkedPasscode)
                 != PasswordVerificationResult.Failed;
-            var correct = verified && validInput && login is not null && login.Enabled && !loginLocked;
+            var correct = (mode == "username" || (verified && login?.PasscodeHash is not null))
+                && validInput && login is not null && login.Enabled && !loginLocked;
 
             if (!correct)
             {

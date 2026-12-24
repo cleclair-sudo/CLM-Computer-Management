@@ -10,14 +10,32 @@
 }
 
 body {
+    --accent: #087f78;
+    --accent-hover: #066c67;
+    --header: #132d3a;
+    --mark: #39b3a5;
     margin: 0;
     min-height: 100vh;
     display: flex;
     flex-direction: column;
 }
 
+body.theme-blue {
+    --accent: #245caa;
+    --accent-hover: #1b4989;
+    --header: #182f50;
+    --mark: #a4c6ff;
+}
+
+body.theme-purple {
+    --accent: #70499b;
+    --accent-hover: #5a397f;
+    --header: #352749;
+    --mark: #dec1f5;
+}
+
 a {
-    color: #087c77;
+    color: var(--accent);
     text-decoration: none;
 }
 
@@ -46,7 +64,7 @@ p {
 }
 
 .topbar {
-    background: #132d3a;
+    background: var(--header);
     color: white;
 }
 
@@ -80,7 +98,7 @@ p {
     width: 34px;
     height: 34px;
     border-radius: 9px;
-    background: #39b3a5;
+    background: var(--mark);
     color: #102b34;
 }
 
@@ -99,6 +117,25 @@ nav a {
 
 nav a:hover {
     color: white;
+}
+
+.subbar {
+    background: white;
+    border-bottom: 1px solid #e1e9ea;
+}
+
+.subnav {
+    max-width: 1200px;
+    margin: auto;
+    padding: 14px 24px;
+}
+
+.subnav a {
+    color: #405663;
+}
+
+.subnav a:hover {
+    color: var(--accent);
 }
 
 .container {
@@ -128,7 +165,7 @@ nav a:hover {
 }
 
 .eyebrow {
-    color: #138b83;
+    color: var(--accent);
     font-size: .72rem;
     font-weight: 800;
     letter-spacing: .13em;
@@ -275,7 +312,7 @@ label {
     color: #405663;
 }
 
-input, select {
+input, select, textarea {
     width: 100%;
     border: 1px solid #cbd9dc;
     border-radius: 7px;
@@ -285,7 +322,11 @@ input, select {
     background: white;
 }
 
-input:focus, select:focus {
+input[type="checkbox"] {
+    width: auto;
+}
+
+input:focus, select:focus, textarea:focus {
     outline: 2px solid #79cfc4;
     outline-offset: 1px;
 }
@@ -350,13 +391,13 @@ input:focus, select:focus {
 }
 
 .button-primary {
-    background: #087f78;
-    border-color: #087f78;
+    background: var(--accent);
+    border-color: var(--accent);
     color: white;
 }
 
 .button-primary:hover {
-    background: #066c67;
+    background: var(--accent-hover);
 }
 
 .button-quiet {

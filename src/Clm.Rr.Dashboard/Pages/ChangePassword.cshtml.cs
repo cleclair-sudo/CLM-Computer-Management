@@ -15,7 +15,7 @@ public sealed class ChangePasswordModel(DashboardStore store) : PageModel
     [BindProperty, Required, StringLength(1024)]
     public string ConfirmPassword { get; set; } = "";
 
-    public bool SetupRequired => store.GetAccount().ChangeRequired;
+    public bool SetupRequired => User.IsInRole("Admin") && store.GetAccount().ChangeRequired;
     public string? Error { get; private set; }
 
     public void OnGet() { }
@@ -30,7 +30,8 @@ public sealed class ChangePasswordModel(DashboardStore store) : PageModel
 
         try
         {
-            store.ChangePassword(CurrentPassword, NewPassword);
+            store.ChangePassword(User.Identity?.Name ?? "", User.IsInRole("Admin") ? "Admin" : "Staff",
+                CurrentPassword, NewPassword);
         }
         catch (InvalidOperationException ex)
         {
@@ -38,7 +39,9 @@ public sealed class ChangePasswordModel(DashboardStore store) : PageModel
             return Page();
         }
 
-        await StaffLogin.SignInAsync(HttpContext, store.GetAccount());
+        var account = store.Authenticate(User.Identity?.Name ?? "", NewPassword)
+            ?? throw new InvalidOperationException("The updated account could not be authenticated.");
+        await StaffLogin.SignInAsync(HttpContext, account);
         TempData["Message"] = "Password updated.";
         return RedirectToPage("/Index");
     }

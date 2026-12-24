@@ -11,6 +11,8 @@ internal sealed class PatronForm : Form
     private readonly Label warning = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
     private readonly TextBox username = new() { Width = 260, MaxLength = 64 };
     private readonly TextBox passcode = new() { Width = 260, MaxLength = 6, UseSystemPasswordChar = true };
+    private readonly Label usernameLabel = new() { Text = "Library username", AutoSize = true };
+    private readonly Label passcodeLabel = new() { Text = "Passcode", AutoSize = true };
     private readonly Button signIn = new() { Text = "Sign in", AutoSize = true };
     private readonly FlowLayoutPanel login = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
     private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
@@ -24,6 +26,7 @@ internal sealed class PatronForm : Form
     private bool ending;
     private bool showingDesktop;
     private KeyboardGuard? keyboard;
+    private string signInMode = "both";
 
     public PatronForm()
     {
@@ -44,9 +47,9 @@ internal sealed class PatronForm : Form
         layout.Controls.Add(remaining);
         layout.Controls.Add(message);
         layout.Controls.Add(warning);
-        login.Controls.Add(new Label { Text = "Library username", AutoSize = true });
+        login.Controls.Add(usernameLabel);
         login.Controls.Add(username);
-        login.Controls.Add(new Label { Text = "Passcode", AutoSize = true });
+        login.Controls.Add(passcodeLabel);
         login.Controls.Add(passcode);
         login.Controls.Add(signIn);
         layout.Controls.Add(login);
@@ -107,14 +110,18 @@ internal sealed class PatronForm : Form
     {
         var name = username.Text.Trim();
         var code = passcode.Text;
-        if (name.Length == 0 || code.Length != 6 || !code.All(ch => ch >= '0' && ch <= '9'))
+        var needsUsername = signInMode != "passcode";
+        var needsPasscode = signInMode != "username";
+        if ((needsUsername && name.Length == 0)
+            || (needsPasscode && (code.Length != 6 || !code.All(ch => ch >= '0' && ch <= '9'))))
         {
-            message.Text = "Enter your username and six-digit passcode.";
+            message.Text = "Enter the required sign-in details. Passcodes have six digits.";
             return;
         }
 
         passcode.Clear();
-        await SendAsync(new PatronRequest(Guid.NewGuid(), "login", name, code), true);
+        await SendAsync(new PatronRequest(Guid.NewGuid(), "login",
+            needsUsername ? name : "", needsPasscode ? code : ""), true);
     }
 
     private async Task EndAsync()
@@ -166,6 +173,13 @@ internal sealed class PatronForm : Form
 
     private void ApplyResponse(PatronResponse response)
     {
+        if (response.SignInMode is "both" or "username" or "passcode")
+        {
+            signInMode = response.SignInMode;
+            usernameLabel.Visible = username.Visible = signInMode != "passcode";
+            passcodeLabel.Visible = passcode.Visible = signInMode != "username";
+        }
+
         if (response.State == "ending")
         {
             ending = true;

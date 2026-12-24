@@ -1,3 +1,8 @@
+@inject DashboardStore DashboardStore
+@{
+    var currentPage = ViewContext.RouteData.Values["page"]?.ToString();
+    var inSetup = User.IsInRole("Admin") && currentPage is "/Setup" or "/Reports" or "/StaffAccounts" or "/AgentSetup" or "/ChangePassword";
+}
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -6,19 +11,18 @@
     <title>@ViewData["Title"] - CLM-RR</title>
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
 </head>
-<body>
+<body class="theme-@DashboardStore.GetPreferences().Theme">
     <header class="topbar">
         <div class="topbar-inner">
             <a class="brand" asp-page="/Index"><span class="brand-mark">C</span> CLM-RR</a>
             @if (User.Identity?.IsAuthenticated == true)
             {
                 <nav aria-label="Main navigation">
-                    <a asp-page="/Index">Overview</a>
-                    <a asp-page="/Workstations">Workstations</a>
-                    <a asp-page="/PublicLogins">Public Logins</a>
-                    <a asp-page="/Reports">Reports</a>
-                    <a asp-page="/Setup">Setup &amp; Settings</a>
-                    <a asp-page="/ChangePassword">Password</a>
+                    <a asp-page="/Index">Dashboard</a>
+                    @if (User.IsInRole("Admin"))
+                    {
+                        <a asp-page="/Setup">Setup</a>
+                    }
                 </nav>
                 <form method="post" asp-page="/Logout">
                     <button class="button button-quiet" type="submit">Sign out</button>
@@ -26,6 +30,30 @@
             }
         </div>
     </header>
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <div class="subbar">
+            <nav class="subnav" aria-label="@(inSetup ? "Setup" : "Dashboard") navigation">
+                @if (inSetup)
+                {
+                    <a asp-page="/Setup">Settings &amp; patron accounts</a>
+                    <a asp-page="/Reports">Reports</a>
+                    <a asp-page="/StaffAccounts">Staff accounts</a>
+                    <a asp-page="/ChangePassword">Admin password</a>
+                }
+                else
+                {
+                    <a asp-page="/Index">Overview</a>
+                    <a asp-page="/Workstations">Workstations</a>
+                    <a asp-page="/PublicLogins">Print balances</a>
+                    @if (!User.IsInRole("Admin"))
+                    {
+                        <a asp-page="/ChangePassword">My password</a>
+                    }
+                }
+            </nav>
+        </div>
+    }
     <main class="container">
         @RenderBody()
     </main>

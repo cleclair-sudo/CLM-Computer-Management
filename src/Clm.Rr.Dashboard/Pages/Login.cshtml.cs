@@ -28,7 +28,8 @@ public sealed class LoginModel(DashboardStore store) : PageModel
         }
 
         var account = store.GetAccount();
-        if (account.ChangeRequired && !NetworkAddress.IsLocal(HttpContext.Connection.RemoteIpAddress))
+        if (account.ChangeRequired && Username.Equals("admin", StringComparison.OrdinalIgnoreCase)
+            && !NetworkAddress.IsLocal(HttpContext.Connection.RemoteIpAddress))
         {
             Error = "Initial setup must be completed on the dashboard host.";
             return Page();

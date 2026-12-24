@@ -7,9 +7,9 @@
 }
 <div class="page-heading">
     <div>
-        <div class="eyebrow">DEVICE DIRECTORY</div>
+        <div class="eyebrow">DASHBOARD</div>
         <h1>Workstations</h1>
-        <p>Add the computers you want to keep records for.</p>
+        <p>View workstation connections and request session changes.</p>
     </div>
 </div>
 <div class="notice notice-info">
@@ -24,21 +24,24 @@
 {
     <div class="notice notice-error" role="alert">@error</div>
 }
-<section class="card">
-    <h2>Add a workstation</h2>
-    <form method="post" asp-page-handler="Add" class="inline-form">
-        <div class="field-grow">
-            <label for="name">Workstation name</label>
-            <input id="name" name="name" maxlength="80" placeholder="e.g. Public PC 01" required />
-        </div>
-        <button class="button button-primary" type="submit">Add workstation</button>
-    </form>
-</section>
+@if (User.IsInRole("Admin"))
+{
+    <section class="card">
+        <h2>Add a workstation</h2>
+        <form method="post" asp-page-handler="Add" class="inline-form">
+            <div class="field-grow">
+                <label for="name">Workstation name</label>
+                <input id="name" name="name" maxlength="80" placeholder="e.g. Public PC 01" required />
+            </div>
+            <button class="button button-primary" type="submit">Add workstation</button>
+        </form>
+    </section>
+}
 <section class="card">
     <div class="section-heading">
         <div>
             <h2>Workstation directory</h2>
-            <p>Names are used in your manual reports.</p>
+            <p>Connection shows recent agent activity, not whether Windows is in use.</p>
         </div>
         <span class="badge">@Model.Data.Workstations.Length total</span>
     </div>
@@ -54,9 +57,15 @@
                     <tr>
                         <th>Workstation</th>
                         <th>Connection</th>
-                        <th>Manual record</th>
+                        @if (User.IsInRole("Admin"))
+                        {
+                            <th>Manual record</th>
+                        }
                         <th>Patron session</th>
-                        <th></th>
+                        @if (User.IsInRole("Admin"))
+                        {
+                            <th></th>
+                        }
                     </tr>
                 </thead>
                 <tbody>
@@ -67,7 +76,10 @@
                         <tr>
                             <td><strong>@workstation.Name</strong></td>
                             <td><span class="badge">@(Model.IsOnline(workstation.Id) ? "Online" : "Not connected")</span></td>
-                            <td>@(openIds.Contains(workstation.Id) ? "Open" : "None")</td>
+                            @if (User.IsInRole("Admin"))
+                            {
+                                <td>@(openIds.Contains(workstation.Id) ? "Open" : "None")</td>
+                            }
                             <td>
                                 @if (patron is null)
                                 {
@@ -100,16 +112,19 @@
                                     }
                                 }
                             </td>
-                            <td>
-                                @if (!openIds.Contains(workstation.Id))
-                                {
-                                    <form method="post" asp-page-handler="Start">
-                                        <input type="hidden" name="workstationId" value="@workstation.Id" />
-                                        <button class="button button-small" type="submit">Open manual record</button>
-                                    </form>
-                                }
-                                <a class="button button-small" asp-page="/AgentSetup" asp-route-id="@workstation.Id">Agent setup</a>
-                            </td>
+                            @if (User.IsInRole("Admin"))
+                            {
+                                <td>
+                                    @if (!openIds.Contains(workstation.Id))
+                                    {
+                                        <form method="post" asp-page-handler="Start">
+                                            <input type="hidden" name="workstationId" value="@workstation.Id" />
+                                            <button class="button button-small" type="submit">Open manual record</button>
+                                        </form>
+                                    }
+                                    <a class="button button-small" asp-page="/AgentSetup" asp-route-id="@workstation.Id">Agent setup</a>
+                                </td>
+                            }
                         </tr>
                     }
                 </tbody>
