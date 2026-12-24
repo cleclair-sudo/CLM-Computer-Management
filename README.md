@@ -189,9 +189,12 @@ dotnet publish src\Clm.Rr.Agent.Installer -c Release -r win-x64 --self-contained
 ```
 
 Run `build-agent-installer\Clm.Rr.Agent.Installer.exe` on the workstation
-and approve the Windows administrator prompt. Enter the HTTPS URL,
-workstation ID, and one-time agent key. The server certificate must already
-be trusted; the installer does not change Windows certificate trust.
+and approve the Windows administrator prompt. If the authority is not yet
+trusted, choose **Install trusted authority** and select its public
+`authority.cer`. Obtain the SHA-256 fingerprint separately through a trusted
+channel, enter it, and confirm the machine-wide trust prompt. This trust
+remains even if agent installation is cancelled or fails. Then enter the
+HTTPS URL, workstation ID, and one-time agent key.
 
 The installer copies the agent under Program Files and creates an automatic
 LocalSystem service. Running setup again replaces the HTTPS URL, workstation
@@ -239,8 +242,9 @@ The Windows administrator permission is the security boundary, not the tray
 password. Stopping the service is temporary: it starts again after a Windows
 restart. Closing the tray does not stop the service. Changes to a running
 agent's connection restart the service; a stopped agent stays stopped.
-The installer does not install certificates or clean profiles. The Windows
-sign-in tile does not accept the staff tray password; use a Windows
+The installer only installs a certificate authority when explicitly requested
+and confirmed; it does not clean profiles. The Windows sign-in tile does
+not accept the staff tray password; use a Windows
 administrator account and the tray controls for setup.
 
 The dashboard's HTTPS endpoint must be reachable from the workstations.
@@ -282,7 +286,8 @@ shell history. Allow the HTTPS port only on the library network.
 
 The certificate utility does not install trust. A Windows administrator must
 decide whether to trust the authority: installing a root certificate affects
-all users and applications on that computer, not just CLM-RR.
+all users and applications on that computer, not just CLM-RR. Use **Install
+trusted authority** in the agent installer, or use the standalone script:
 
 1. Copy only `authority.cer` and `deploy\Trust-ClmAuthority.ps1` to the
    workstation. Never copy `authority-private.pfx`, `server.pfx`, or their
