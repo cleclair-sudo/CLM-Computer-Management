@@ -11,8 +11,10 @@ protect public computers or patron data.**
 
 The experimental patron screen starts after Windows sign-in to the existing
 local, non-administrator `LIBRARY GUEST` account. It accepts a username and
-six-digit passcode created under Public Logins in the dashboard. It is not a
-Windows lockdown and must not be relied on to restrict desktop access.
+six-digit passcode created under Public Logins in the dashboard. Before
+sign-in it shows a centered sign-in box over a black background; during a
+session the desktop and session controls are visible. It is not a Windows
+lockdown and must not be relied on to restrict desktop access.
 
 Earlier installers could change the guest account's password. The current
 installer leaves it unchanged and does not remove any earlier Windows sign-in
