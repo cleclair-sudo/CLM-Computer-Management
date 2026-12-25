@@ -1,7 +1,7 @@
 @page
 @model SetupModel
 @{
-    ViewData["Title"] = "Setup & Settings";
+    ViewData["Title"] = "Settings";
     var days = new[]
     {
         DayOfWeek.Monday, DayOfWeek.Tuesday, DayOfWeek.Wednesday, DayOfWeek.Thursday,
@@ -11,8 +11,8 @@
 <div class="page-heading">
     <div>
         <div class="eyebrow">DASHBOARD CONFIGURATION</div>
-        <h1>Setup &amp; Settings</h1>
-        <p>Set regular library hours and exceptions for specific dates.</p>
+        <h1>Settings</h1>
+        <p>Manage your dashboard, patron access, workstation apps, and library hours.</p>
     </div>
 </div>
 <div class="notice notice-info">
@@ -26,6 +26,39 @@
 {
     <div class="notice notice-error" role="alert">@error</div>
 }
+<nav class="section-tabs" aria-label="Settings sections" data-section-tabs>
+    <a href="#settings-appearance">Appearance</a>
+    <a href="#settings-apps">Blocked apps</a>
+    <a href="#settings-patrons">Patron access</a>
+    <a href="#settings-hours">Library hours</a>
+    <a href="#settings-printing">Printing</a>
+    <a asp-page="/Rooms">Rooms &amp; maps</a>
+</nav>
+<div id="settings-printing" data-section-panel>
+<section class="card">
+    <h2>Print pricing</h2>
+    <p>Price per printed page, including each copy. The default is 30 cents.
+        Printers and patron confirmation are managed on each workstation, not here.</p>
+    <p>Balances reset to the configured starting credit at that day's closing time,
+        including special hours. Double-sided jobs with an odd final page still
+        use a sheet for that page.</p>
+    <form method="post" asp-page-handler="PrintPrice" class="inline-form">
+        <div>
+            <label for="print-price">Price per page (cents)</label>
+            <input id="print-price" name="priceCents" type="number" min="1" max="10000" value="@Model.PrintPriceCents" required />
+        </div>
+        <div>
+            <label for="duplex-price">Count double-sided printing as</label>
+            <select id="duplex-price" name="countDuplexAsTwoPages" required>
+                <option value="false" selected="@(!Model.CountDuplexAsTwoPages)">One page per sheet (default)</option>
+                <option value="true" selected="@Model.CountDuplexAsTwoPages">Two pages per sheet</option>
+            </select>
+        </div>
+        <button class="button button-primary" type="submit">Save print price</button>
+    </form>
+</section>
+</div>
+<div id="settings-appearance" data-section-panel>
 <section class="card">
     <h2>Appearance and notifications</h2>
     <p>Email delivery is not available yet. These recipients and event choices are saved for a future update; no emails will be sent.</p>
@@ -48,6 +81,70 @@
         <button class="button button-primary" type="submit">Save preferences</button>
     </form>
 </section>
+</div>
+<div id="settings-apps" data-section-panel>
+<section class="card">
+    <h2>Blocked apps</h2>
+    <p>
+        Workstations report registered desktop apps and common shortcuts. This inventory can be incomplete
+        and does not include Store apps. Select up to 100 apps with a reported identity.
+    </p>
+    <div class="notice notice-info">
+        Experimental: selected identities are sent to workstations, where staff must turn lockdown on.
+        Check the workstation's staff controls for errors. Existing draft choices must be saved again.
+        Unsigned apps need a new selection after an update; running apps are not stopped.
+    </div>
+    @if (Model.AppOptions.Length == 0)
+    {
+        <div class="empty">No desktop apps have been reported by workstations yet.</div>
+    }
+    else
+    {
+        <form method="post" asp-page-handler="AppBlocklist">
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Block</th>
+                            <th>App</th>
+                            <th>Executable path</th>
+                            <th>Reported identity</th>
+                            <th>Last reported</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var app in Model.AppOptions)
+                        {
+                            <tr>
+                                <td>
+                                    <input type="checkbox" name="paths" value="@app.Path" checked="@app.Selected"
+                                           aria-label="Select @app.Name at @app.Path" />
+                                </td>
+                                <td>@app.Name</td>
+                                <td>@app.Path</td>
+                                <td>@app.Identity</td>
+                                <td>
+                                    @if (app.LastReported is not null)
+                                    {
+                                        <span>@app.LastReported.Value.ToLocalTime().ToString("g", CultureInfo.CurrentCulture)</span>
+                                        <span>(@app.WorkstationCount workstation(s))</span>
+                                    }
+                                    else
+                                    {
+                                        <span>Not currently reported</span>
+                                    }
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+            <button class="button button-primary" type="submit">Save blocked-app choices</button>
+        </form>
+    }
+</section>
+</div>
+<div id="settings-patrons" data-section-panel>
 <section class="card">
     <h2>Patron sign-in</h2>
     <p>
@@ -123,7 +220,7 @@
             <input id="search" name="Search" value="@Model.Search" maxlength="64" />
         </div>
         <button class="button" type="submit">Search</button>
-        <a asp-page="/Setup">Clear</a>
+        <a asp-page="/Setup" asp-fragment="settings-patrons">Clear</a>
     </form>
     @if (Model.PublicLogins.Length == 0)
     {
@@ -201,6 +298,8 @@
         </div>
     }
 </section>
+</div>
+<div id="settings-hours" data-section-panel>
 <section class="card">
     <div class="section-heading">
         <div>
@@ -340,3 +439,4 @@
         }
     }
 </section>
+</div>

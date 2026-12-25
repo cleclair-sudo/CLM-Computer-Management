@@ -2,20 +2,22 @@
 @model IndexModel
 @{
     ViewData["Title"] = "Dashboard";
-    var active = (Model.Data.PatronSessions ?? [])
-        .Where(item => item.Status == PatronSessionStatus.Active).ToArray();
+    var rooms = (Model.Data.Rooms ?? []).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    var operatorView = User.IsInRole("Operator");
+    var pendingExtensions = (Model.Data.PendingPatronExtensions ?? []).Select(item => item.SessionId).ToHashSet();
 }
 <div class="page-heading">
     <div>
         <div class="eyebrow">LIBRARY WORKSTATIONS</div>
         <h1>Dashboard</h1>
-        <p>Check patron sessions and manage print balances.</p>
+        <p>View workstations and manage print balances.</p>
     </div>
     <a class="button button-primary" asp-page="/PublicLogins">Add print balance</a>
 </div>
 <div class="notice notice-info">
     Patron sign-in and workstation controls are experimental and not validated for public use.
-    Agent connection and reported sessions may not reflect the current Windows session.
+    Status comes from recent agent check-ins and reported sessions; it may not reflect the current Windows session.
+    Logoff is a request and takes effect only after the workstation receives it.
 </div>
 @if (TempData["Message"] is string message)
 {
@@ -25,106 +27,195 @@
 {
     <div class="notice notice-error" role="alert">@error</div>
 }
-<section class="stats" aria-label="Summary">
-    <div class="card stat">
-        <div class="stat-label">Workstations</div>
-        <div class="stat-value">@Model.Data.Workstations.Length</div>
-        <div class="stat-note">Configured computers</div>
-    </div>
-    <div class="card stat">
-        <div class="stat-label">Agents connected</div>
-        <div class="stat-value">@Model.Data.Workstations.Count(item => Model.IsOnline(item.Id))</div>
-        <div class="stat-note">Based on recent check-in</div>
-    </div>
-    <div class="card stat">
-        <div class="stat-label">Reported patron sessions</div>
-        <div class="stat-value">@active.Length</div>
-        <div class="stat-note">Not a live Windows inventory</div>
-    </div>
-</section>
-<section class="card">
+<section class="card" id="workstation-map">
     <div class="section-heading">
         <div>
-            <h2>Workstations</h2>
-            <p>Disconnect requests take effect only after the workstation receives them.</p>
+            <h2>Workstations &amp; rooms</h2>
+            <p>All configured workstations are shown, including disconnected computers.</p>
         </div>
-        <a asp-page="/Workstations">Workstation details</a>
+        @if (!operatorView)
+        {
+            <a asp-page="/Workstations">Workstation details</a>
+        }
     </div>
-    @if (Model.Data.Workstations.Length == 0)
-    {
-        <div class="empty">No workstations added yet.</div>
-    }
-    else
-    {
-        <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Workstation</th>
-                        <th>Agent</th>
-                        <th>Reported patron session</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name))
+    <div class="map-legend" aria-label="Workstation status legend">
+        <span><span class="status-dot marker-available"></span> Connected / idle</span>
+        <span><span class="status-dot marker-inuse"></span> In use</span>
+        <span><span class="status-dot marker-disconnected"></span> Disconnected</span>
+    </div>
+    <div class="overview-layout @(operatorView ? "overview-layout-operator" : "")">
+        @if (!operatorView)
+        {
+            <div class="workstation-list">
+                @if (Model.Workstations.Length == 0)
+                {
+                    <div class="empty">No workstations added yet.</div>
+                }
+                @foreach (var item in Model.Workstations)
+                {
+                    var room = rooms.FirstOrDefault(value => value.Id == item.Workstation.RoomId);
+                    <div class="workstation-item">
+                        <span class="map-marker marker-@item.State" aria-hidden="true">@item.Number</span>
+                        <div class="workstation-info">
+                            <strong>@item.Workstation.Name</strong>
+                            <span>@item.Status</span>
+                            <span>@(room is null ? "No room" : room.Name)@(item.Workstation.Column is null ? " - Not placed" : "")</span>
+                            @if (!item.Online && item.Session is not null)
+                            {
+                                <span>A patron session was last reported.</span>
+                            }
+                        </div>
+                        @if (item.Session?.DisconnectRequested == true)
+                        {
+                            <button class="button button-small" type="button" disabled>Logoff requested</button>
+                        }
+                        else if (item.Session is not null)
+                        {
+                            <form method="post" asp-page-handler="Disconnect">
+                                <input type="hidden" name="sessionId" value="@item.Session.Id" />
+                                <input type="hidden" name="room" value="@Model.SelectedRoom?.Id" />
+                                <button class="button button-small" type="submit">Request logoff</button>
+                            </form>
+                        }
+                        else
+                        {
+                            <button class="button button-small" type="button" disabled>Request logoff</button>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        <div class="overview-map">
+            @if (rooms.Length == 0)
+            {
+                <div class="empty">No room maps yet. An administrator can create one in Settings.</div>
+            }
+            else
+            {
+                <form method="get" class="inline-form room-picker">
+                    <div class="field-grow">
+                        <label for="overview-room">Room map</label>
+                        <select id="overview-room" name="room">
+                            @foreach (var room in rooms)
+                            {
+                                <option value="@room.Id" selected="@(room.Id == Model.SelectedRoom?.Id)">@room.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <button class="button" type="submit">Show room</button>
+                </form>
+                @if (Model.SelectedRoom is not null)
+                {
+                    <partial name="_RoomMap" model='new RoomMapView(Model.SelectedRoom, Model.Markers, "controls")' />
+                    <p class="hint">Click a computer to extend time or log its user off. Map numbers match the workstation list.
+                        Unplaced workstations remain in the list.</p>
+                    <noscript><p class="hint">Map controls require JavaScript. Use the workstation list or directory instead.</p></noscript>
+                    @foreach (var item in Model.Workstations.Where(item => item.Workstation.RoomId == Model.SelectedRoom.Id
+                        && item.Workstation.Column is not null && item.Workstation.Row is not null))
                     {
-                        var session = active.FirstOrDefault(item => item.WorkstationId == workstation.Id);
-                        <tr>
-                            <td><strong>@workstation.Name</strong></td>
-                            <td>@(Model.IsOnline(workstation.Id) ? "Connected" : "Not connected")</td>
-                            <td>
-                                @if (session is null)
-                                {
-                                    <span>No active session reported</span>
-                                }
-                                else
-                                {
-                                    <span>Active until @session.ExpiresAt?.ToLocalTime().ToString("MMM d, h:mm tt")</span>
-                                }
-                            </td>
-                            <td>
-                                @if (session?.DisconnectRequested == true)
-                                {
-                                    <span>Disconnect requested</span>
-                                }
-                                else if (session is not null)
-                                {
-                                    <form method="post" asp-page-handler="Disconnect">
-                                        <input type="hidden" name="sessionId" value="@session.Id" />
-                                        <button class="button button-small" type="submit">Request logoff</button>
-                                    </form>
-                                }
-                            </td>
-                        </tr>
+                        var extensionPending = item.Session is not null && pendingExtensions.Contains(item.Session.Id);
+                        <dialog class="workstation-dialog" id="workstation-actions-@item.Workstation.Id"
+                                aria-labelledby="workstation-heading-@item.Workstation.Id" data-workstation-dialog-panel>
+                            <h2 id="workstation-heading-@item.Workstation.Id">@item.Workstation.Name</h2>
+                            <p>@item.Status</p>
+                            <partial name="_WorkstationControls"
+                                     model='new IndexModel.WorkstationControls(item, extensionPending, Model.SelectedRoom.Id, "map")' />
+                            @if (item.Session is null)
+                            {
+                                <p class="hint">No active patron session reported.</p>
+                            }
+                            else if (item.Session.DisconnectRequested)
+                            {
+                                <p class="hint">Logoff already requested. Waiting for the workstation.</p>
+                            }
+                            else if (!item.Online)
+                            {
+                                <p class="hint">The workstation is offline. Extensions are unavailable; logoff requests wait until it reconnects.</p>
+                            }
+                            else if (extensionPending)
+                            {
+                                <p class="hint">An extension is already awaiting the workstation.</p>
+                            }
+                            else
+                            {
+                                <p class="hint">Requests take effect after the workstation checks in.</p>
+                            }
+                            <form method="dialog" class="workstation-dialog-close">
+                                <button class="button button-quiet" type="submit">Close</button>
+                            </form>
+                        </dialog>
                     }
-                </tbody>
-            </table>
+                    <div class="map-legend" aria-label="Map terrain legend">
+                        @foreach (var terrain in RoomMapRules.Terrains)
+                        {
+                            <span><span class="terrain-key terrain-@terrain.CssClass" aria-hidden="true"></span> @terrain.Name</span>
+                        }
+                    </div>
+                }
+            }
         </div>
-    }
+    </div>
 </section>
-@if (User.IsInRole("Admin"))
+@if (operatorView)
 {
-    var open = Model.Data.Sessions.Where(item => item.EndedAt is null).ToArray();
-    <section class="card">
+    <section class="card operator-directory" id="workstation-directory">
         <div class="section-heading">
             <div>
-                <h2>Open manual records</h2>
-                <p>These records do not start or end Windows sessions.</p>
+                <h2>Workstation directory</h2>
+                <p>All workstations. Session changes take effect when the agent receives them.</p>
             </div>
-            <a asp-page="/Reports">View reports</a>
         </div>
-        @foreach (var session in open)
+        @if (Model.Workstations.Length == 0)
         {
-            <form method="post" asp-page-handler="Close" class="inline-form">
-                <span>@Model.Data.Workstations.First(item => item.Id == session.WorkstationId).Name</span>
-                <input type="hidden" name="sessionId" value="@session.Id" />
-                <button class="button button-small" type="submit">Close record</button>
-            </form>
+            <div class="empty">No workstations added yet.</div>
         }
-        @if (open.Length == 0)
+        else
         {
-            <div class="empty">No open manual records.</div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Workstation</th>
+                            <th>Status</th>
+                            <th>Session controls</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var item in Model.Workstations)
+                        {
+                            var extensionPending = item.Session is not null && pendingExtensions.Contains(item.Session.Id);
+                            <tr>
+                                <td>
+                                    <span class="operator-workstation-name">
+                                        <span class="map-marker marker-@item.State" aria-hidden="true">@item.Number</span>
+                                        <strong>@item.Workstation.Name</strong>
+                                    </span>
+                                </td>
+                                <td>@item.Status</td>
+                                <td>
+                                    <partial name="_WorkstationControls"
+                                             model='new IndexModel.WorkstationControls(item, extensionPending, Model.SelectedRoom?.Id, "directory")' />
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
         }
     </section>
 }
+<section class="card" data-live-print-jobs data-print-feed-url="@Url.Page("/Index", "PrintJobs")">
+    <div class="section-heading">
+        <div>
+            <h2>Live print jobs</h2>
+            <p>The most recent 15 managed print jobs. Jobs appear when the agent reserves print credit.
+                Document contents, filenames, and computer activity are not shown.</p>
+        </div>
+        <a class="button button-small" asp-page="/Index" asp-route-room="@Model.SelectedRoom?.Id" data-print-feed-refresh>Refresh</a>
+    </div>
+    <p class="hint" data-print-feed-status role="status">Showing the latest reported jobs. Use Refresh to update.</p>
+    <noscript><p class="hint">Use Refresh to see the latest print jobs. Automatic updates require JavaScript.</p></noscript>
+    <div data-print-feed-results>
+        <partial name="_PrintJobs" model="Model.PrintJobs" />
+    </div>
+</section>

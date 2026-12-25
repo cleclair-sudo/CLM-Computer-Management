@@ -33,6 +33,7 @@ if (!OperatingSystem.IsWindows())
 
 builder.Services.AddSingleton(new DashboardStore(dataPath));
 builder.Services.AddSingleton<AgentStatus>();
+builder.Services.AddHostedService<PrintClosingWorker>();
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(dataPath, "keys")));
 builder.Services.AddRazorPages(options =>
@@ -40,7 +41,9 @@ builder.Services.AddRazorPages(options =>
     options.Conventions.AuthorizeFolder("/");
     options.Conventions.AllowAnonymousToPage("/Login");
     options.Conventions.AllowAnonymousToPage("/Error");
+    options.Conventions.AllowAnonymousToPage("/About");
     options.Conventions.AuthorizePage("/Setup", "Admin");
+    options.Conventions.AuthorizePage("/Rooms", "Admin");
     options.Conventions.AuthorizePage("/Reports", "Admin");
     options.Conventions.AuthorizePage("/AgentSetup", "Admin");
     options.Conventions.AuthorizePage("/StaffAccounts", "Admin");

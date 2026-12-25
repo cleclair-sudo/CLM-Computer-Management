@@ -433,7 +433,9 @@ public sealed partial class DashboardStore
 
         var today = DateOnly.FromDateTime(now.ToLocalTime().DateTime);
         var inUse = sessions.Where(item => item.Status is PatronSessionStatus.Reserved or PatronSessionStatus.Active)
-            .Select(item => item.LoginId).ToHashSet();
+            .Select(item => item.LoginId)
+            .Concat((data.PrintJobs ?? []).Where(item => item.State == "reserved").Select(item => item.LoginId))
+            .ToHashSet();
         var used = sessions.Where(item => item.StartedAt is not null)
             .GroupBy(item => item.LoginId)
             .ToDictionary(group => group.Key, group => group.Max(item =>

@@ -1,0 +1,41 @@
+@model IndexModel.WorkstationControls
+@{
+    var session = Model.Item.Session;
+    var minutesId = $"{Model.IdPrefix}-minutes-{Model.Item.Workstation.Id}";
+}
+<div class="operator-session-controls">
+    @if (session is not null && Model.Item.Online && !session.DisconnectRequested && !Model.ExtensionPending)
+    {
+        <details class="operator-extend">
+            <summary class="button button-small">Extend time</summary>
+            <form method="post" asp-page="/Workstations" asp-page-handler="Extend" class="operator-extend-form">
+                <input type="hidden" name="sessionId" value="@session.Id" />
+                <input type="hidden" name="operationId" value="@Guid.NewGuid()" />
+                <input type="hidden" name="overview" value="true" />
+                <input type="hidden" name="room" value="@Model.RoomId" />
+                <label for="@minutesId">Extra minutes</label>
+                <input id="@minutesId" name="minutes" type="number" min="1" required />
+                <button class="button button-small" type="submit">Extend time</button>
+            </form>
+        </details>
+    }
+    else
+    {
+        <button class="button button-small" type="button" disabled
+                title="@(Model.ExtensionPending ? "Extension awaiting workstation" : "An online active session is required")">Extend time</button>
+    }
+    @if (session is not null && !session.DisconnectRequested)
+    {
+        <form method="post" asp-page="/Workstations" asp-page-handler="Disconnect">
+            <input type="hidden" name="sessionId" value="@session.Id" />
+            <input type="hidden" name="overview" value="true" />
+            <input type="hidden" name="room" value="@Model.RoomId" />
+            <button class="button button-small" type="submit">Log user off</button>
+        </form>
+    }
+    else
+    {
+        <button class="button button-small" type="button" disabled
+                title="@(session?.DisconnectRequested == true ? "Logoff already requested" : "No active session reported")">Log user off</button>
+    }
+</div>

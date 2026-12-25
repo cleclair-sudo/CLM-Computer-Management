@@ -1,3 +1,5 @@
+using Clm.Rr.WindowsUi;
+
 namespace Clm.Rr.Agent.Tray;
 
 internal sealed class PasswordForm : Form
@@ -12,16 +14,18 @@ internal sealed class PasswordForm : Form
         this.creating = creating;
         Text = creating ? "Set staff login" : "Staff sign in";
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
-        ClientSize = new Size(420, creating ? 270 : 210);
+        ClientSize = new Size(500, creating ? 420 : 360);
+        MinimumSize = new Size(450, 320);
 
         var panel = new FlowLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(15),
+            Padding = new Padding(22),
             FlowDirection = FlowDirection.TopDown,
-            WrapContents = false
+            WrapContents = false,
+            AutoScroll = true
         };
         panel.Controls.Add(new Label
         {
@@ -29,19 +33,19 @@ internal sealed class PasswordForm : Form
             AutoSize = true
         });
         panel.Controls.Add(new Label { Text = "Username", AutoSize = true });
-        username.Width = 375;
+        username.Width = 430;
         panel.Controls.Add(username);
         panel.Controls.Add(new Label
         {
             Text = creating ? "Password (at least 12 characters)" : "Password",
             AutoSize = true
         });
-        password.Width = 375;
+        password.Width = 430;
         panel.Controls.Add(password);
         if (creating)
         {
             panel.Controls.Add(new Label { Text = "Confirm password", AutoSize = true });
-            confirmation.Width = 375;
+            confirmation.Width = 430;
             panel.Controls.Add(confirmation);
         }
 
@@ -49,6 +53,9 @@ internal sealed class PasswordForm : Form
         submit.Click += Submit;
         panel.Controls.Add(submit);
         Controls.Add(panel);
+        Controls.Add(AgentTheme.Header(creating ? "Create staff login" : "Staff sign in",
+            "CLM workstation controls"));
+        AgentTheme.Apply(this);
         AcceptButton = submit;
     }
 

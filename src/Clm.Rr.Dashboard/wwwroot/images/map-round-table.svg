@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Round wooden table, top-down view</title>
+  <defs>
+    <radialGradient id="wood" cx=".35" cy=".25" r=".8">
+      <stop stop-color="#edd4b0"/>
+      <stop offset="1" stop-color="#b47e49"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="33" cy="36" rx="25" ry="24" fill="#273342" opacity=".16"/>
+  <circle cx="32" cy="30" r="24" fill="url(#wood)" stroke="#865830" stroke-width="2"/>
+  <circle cx="32" cy="30" r="21" fill="none" stroke="#f9e6c8" opacity=".6"/>
+  <g fill="none" stroke="#98683e" opacity=".3">
+    <path d="M14 21c10 3 23-3 36 1M11 30c11-4 29 4 42 0M15 40c12 3 23-2 35 0"/>
+    <ellipse cx="26" cy="33" rx="6" ry="2"/>
+  </g>
+</svg>

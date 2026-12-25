@@ -2,16 +2,17 @@ namespace Clm.Rr.Dashboard;
 
 public sealed partial class DashboardStore
 {
-    public (string Username, bool Enabled)[] GetStaffAccounts()
+    public (string Username, bool Enabled, string Role)[] GetStaffAccounts()
     {
         lock (gate)
         {
-            return (data.StaffAccounts ?? []).Select(item => (item.Username, item.Enabled)).ToArray();
+            return (data.StaffAccounts ?? []).Select(item => (item.Username, item.Enabled, item.Role)).ToArray();
         }
     }
 
-    public void AddStaffAccount(string username, string password)
+    public void AddStaffAccount(string username, string password, string role = "Operator")
     {
+        ValidateStaffRole(role);
         username = username.Trim();
         if (username.Length is < 1 or > 64 || username.Any(char.IsControl)
             || username.Equals("admin", StringComparison.OrdinalIgnoreCase))
@@ -32,8 +33,35 @@ public sealed partial class DashboardStore
                 throw new InvalidOperationException("That staff username already exists.");
             }
 
-            var account = new StaffAccount(username, hasher.HashPassword(new object(), password), NewStamp(), true);
+            var account = new StaffAccount(username, hasher.HashPassword(new object(), password), NewStamp(), true, role);
             Commit(data with { StaffAccounts = [.. accounts, account] });
+        }
+    }
+
+    public void SetStaffRole(string username, string role)
+    {
+        ValidateStaffRole(role);
+        lock (gate)
+        {
+            var accounts = data.StaffAccounts ?? [];
+            var account = accounts.FirstOrDefault(item =>
+                item.Username.Equals(username, StringComparison.OrdinalIgnoreCase))
+                ?? throw new InvalidOperationException("Staff account not found.");
+            if (account.Role == role)
+            {
+                return;
+            }
+
+            var updated = account with { Role = role, SecurityStamp = NewStamp() };
+            Commit(data with { StaffAccounts = accounts.Select(item => item == account ? updated : item).ToArray() });
+        }
+    }
+
+    private static void ValidateStaffRole(string role)
+    {
+        if (role is not ("Operator" or "Admin"))
+        {
+            throw new ArgumentException("Choose Operator or Admin.");
         }
     }
 

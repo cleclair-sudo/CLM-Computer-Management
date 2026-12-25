@@ -1,0 +1,75 @@
+@model RoomMapView
+@{
+    var placed = Model.Markers
+        .Where(item => item.Workstation.RoomId == Model.Room.Id
+            && item.Workstation.Column is not null && item.Workstation.Row is not null)
+        .ToDictionary(item => item.Workstation.Row!.Value * RoomMapRules.Columns + item.Workstation.Column!.Value);
+    var interactive = Model.Mode is "edit" or "place";
+    var labels = (Model.Room.Labels ?? []).ToDictionary(item => item.Row * RoomMapRules.Columns + item.Column);
+}
+<div class="map-scroll">
+    <div class="room-map @(interactive ? "room-map-interactive" : "")"
+         data-room-map="@Model.Mode" data-room-id="@Model.Room.Id" aria-label="Map of @Model.Room.Name">
+        @for (var index = 0; index < RoomMapRules.CellCount; index++)
+        {
+            var cell = Model.Room.Cells[index];
+            var column = index % RoomMapRules.Columns;
+            var row = index / RoomMapRules.Columns;
+            var terrain = RoomMapRules.Terrains.First(item => item.Code == cell);
+            placed.TryGetValue(index, out var marker);
+            labels.TryGetValue(index, out var label);
+            var description = $"Row {row + 1}, column {column + 1}: {terrain.Name}";
+            if (marker is not null)
+            {
+                description += $", {marker.Workstation.Name}";
+            }
+            if (label is not null)
+            {
+                description += $", {label.Text}";
+            }
+
+            if (interactive)
+            {
+                <button type="button" class="map-cell terrain-@terrain.CssClass"
+                        data-map-cell data-index="@index" data-column="@(column + 1)" data-row="@(row + 1)"
+                        data-terrain="@cell" data-workstation-name="@marker?.Workstation.Name" aria-label="@description" title="@description"
+                        disabled="@(Model.Mode == "place" && (!RoomMapRules.CanPlace(cell) || marker is not null))">
+                    @if (marker is not null)
+                    {
+                        <span class="map-marker marker-neutral" aria-hidden="true">@marker.Number</span>
+                    }
+                    @if (label is not null)
+                    {
+                        <partial name="_RoomMapLabel" model="label" />
+                    }
+                </button>
+            }
+            else if (Model.Mode == "controls" && marker is not null)
+            {
+                <button type="button" class="map-cell terrain-@terrain.CssClass"
+                        data-workstation-dialog="workstation-actions-@marker.Workstation.Id"
+                        aria-controls="workstation-actions-@marker.Workstation.Id" aria-haspopup="dialog"
+                        aria-label="@marker.Workstation.Name - open session controls" title="@description">
+                    <span class="map-marker marker-@marker.State" aria-hidden="true">@marker.Number</span>
+                    @if (label is not null)
+                    {
+                        <partial name="_RoomMapLabel" model="label" />
+                    }
+                </button>
+            }
+            else
+            {
+                <div class="map-cell terrain-@terrain.CssClass" aria-hidden="@(label is null ? "true" : null)" title="@description">
+                    @if (marker is not null)
+                    {
+                        <span class="map-marker marker-@marker.State" title="@marker.Workstation.Name">@marker.Number</span>
+                    }
+                    @if (label is not null)
+                    {
+                        <partial name="_RoomMapLabel" model="label" />
+                    }
+                </div>
+            }
+        }
+    </div>
+</div>

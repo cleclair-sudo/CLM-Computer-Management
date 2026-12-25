@@ -1,24 +1,39 @@
 using System.Diagnostics;
 using System.ComponentModel;
 using Clm.Rr.Core;
+using Clm.Rr.WindowsUi;
 
 namespace Clm.Rr.Patron;
 
 internal sealed class PatronForm : Form
 {
-    private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
+    private readonly Label title = new()
+    {
+        Text = "Welcome to the library",
+        AutoSize = true,
+        Font = new Font("Segoe UI", 15F, FontStyle.Bold),
+        Margin = new Padding(3, 3, 3, 10)
+    };
+    private readonly Label message = new() { AutoSize = true, MaximumSize = new Size(330, 0) };
     private readonly Label remaining = new() { AutoSize = true };
-    private readonly Label warning = new() { AutoSize = true, MaximumSize = new Size(280, 0) };
-    private readonly TextBox username = new() { Width = 260, MaxLength = 64 };
-    private readonly TextBox passcode = new() { Width = 260, MaxLength = 6, UseSystemPasswordChar = true };
+    private readonly Label warning = new() { AutoSize = true, MaximumSize = new Size(330, 0) };
+    private readonly TextBox username = new() { Width = 320, MaxLength = 64 };
+    private readonly TextBox passcode = new() { Width = 320, MaxLength = 6, UseSystemPasswordChar = true };
     private readonly Label usernameLabel = new() { Text = "Library username", AutoSize = true };
     private readonly Label passcodeLabel = new() { Text = "Passcode", AutoSize = true };
     private readonly Button signIn = new() { Text = "Sign in", AutoSize = true };
     private readonly FlowLayoutPanel login = new() { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false };
-    private readonly Button end = new() { Text = "End session", AutoSize = true, Enabled = false };
-    private readonly Button refresh = new() { Text = "Check connection", AutoSize = true };
+    private readonly Button end = new()
+    {
+        Text = "Exit",
+        Dock = DockStyle.Bottom,
+        Height = 44,
+        Enabled = false,
+        Visible = false
+    };
+    private readonly Button refresh = new() { Text = "Check connection", AutoSize = true, Tag = "secondary" };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
-    private readonly Panel box = new() { Size = new Size(330, 310), BackColor = SystemColors.Control, AutoScroll = true };
+    private readonly Panel box = new() { Size = new Size(400, 420), BackColor = SystemColors.Control, AutoScroll = true };
     private TimeSpan? remainingAtUpdate;
     private long updatedAt;
     private int refreshSeconds;
@@ -35,15 +50,16 @@ internal sealed class PatronForm : Form
         TopMost = true;
         ControlBox = false;
         ShowInTaskbar = false;
-        BackColor = Color.Black;
+        BackColor = SystemInformation.HighContrast ? SystemColors.Desktop : Color.FromArgb(21, 44, 57);
 
         var layout = new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
-            Padding = new Padding(12),
+            Padding = new Padding(22),
             ColumnCount = 1,
             AutoSize = true
         };
+        layout.Controls.Add(title);
         layout.Controls.Add(remaining);
         layout.Controls.Add(message);
         layout.Controls.Add(warning);
@@ -53,10 +69,10 @@ internal sealed class PatronForm : Form
         login.Controls.Add(passcode);
         login.Controls.Add(signIn);
         layout.Controls.Add(login);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        buttons.Controls.AddRange([end, refresh]);
-        layout.Controls.Add(buttons);
+        layout.Controls.Add(refresh);
         box.Controls.Add(layout);
+        box.Controls.Add(end);
+        AgentTheme.Apply(box);
         Controls.Add(box);
         ShowLoginScreen();
         Resize += (_, _) => CenterBox();
@@ -126,7 +142,9 @@ internal sealed class PatronForm : Form
 
     private async Task EndAsync()
     {
-        var answer = MessageBox.Show(this, "End your session?", Text,
+        var answer = MessageBox.Show(this,
+            "End your session and sign out of Windows? The agent will try to remove the guest profile. Files saved elsewhere may remain.",
+            Text,
             MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer == DialogResult.Yes)
         {
@@ -154,6 +172,16 @@ internal sealed class PatronForm : Form
         {
             var response = await AgentPipeClient.SendAsync(request, CancellationToken.None);
             ApplyResponse(response);
+            if (response.State == "active" && response.Print is not null)
+            {
+                using var prompt = new PrintConfirmation(response.Print);
+                var confirmed = prompt.ShowDialog(this) == DialogResult.OK;
+                var printRequest = new PatronRequest(Guid.NewGuid(), confirmed ? "print" : "cancel-print", null, null,
+                    response.Print.JobId, response.Print.Quote.PriceCents, response.Print.Quote.CountDuplexAsTwoPages);
+                changingSession = true;
+                var printed = await AgentPipeClient.SendAsync(printRequest, CancellationToken.None);
+                ApplyResponse(printed);
+            }
         }
         catch (AgentConnectionException ex)
         {
@@ -188,6 +216,7 @@ internal sealed class PatronForm : Form
             remainingAtUpdate = null;
             remaining.Text = "";
             end.Enabled = false;
+            end.Visible = false;
             message.Text = response.Message ?? "Your session is ending.";
             return;
         }
@@ -199,6 +228,7 @@ internal sealed class PatronForm : Form
             remainingAtUpdate = TimeSpan.FromSeconds(response.RemainingSeconds.Value);
             updatedAt = Stopwatch.GetTimestamp();
             end.Enabled = true;
+            end.Visible = true;
             message.Text = response.Message ?? "Your session is active.";
             UpdateRemaining();
             return;
@@ -209,6 +239,7 @@ internal sealed class PatronForm : Form
         ShowLoginScreen();
         remaining.Text = "";
         end.Enabled = false;
+        end.Visible = false;
         message.Text = response.Message ?? "The session is unavailable. Please ask staff for help.";
     }
 
@@ -216,7 +247,8 @@ internal sealed class PatronForm : Form
     {
         showingDesktop = false;
         box.Dock = DockStyle.None;
-        box.Size = new Size(330, 310);
+        box.Size = new Size(400, 420);
+        title.Text = "Welcome to the library";
         FormBorderStyle = FormBorderStyle.None;
         Bounds = SystemInformation.VirtualScreen;
         CenterBox();
@@ -231,10 +263,11 @@ internal sealed class PatronForm : Form
 
         showingDesktop = true;
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
-        Size = new Size(330, 310);
+        Size = new Size(380, 270);
         var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
-        Location = new Point(area.Right - Width, area.Top);
+        Location = new Point(area.Right - Width, area.Bottom - Height);
         box.Dock = DockStyle.Fill;
+        title.Text = "Your session";
     }
 
     private void CenterBox()

@@ -39,7 +39,8 @@ internal static class PatronEndpoints
             var bodyLimit = context.Features.Get<IHttpMaxRequestBodySizeFeature>();
             if (bodyLimit is not null && !bodyLimit.IsReadOnly)
             {
-                bodyLimit.MaxRequestBodySize = 8192;
+                bodyLimit.MaxRequestBodySize = context.Request.Path.Equals(
+                    $"{Prefix}/inventory", StringComparison.OrdinalIgnoreCase) ? 2 * 1024 * 1024 : 8192;
             }
 
             context.Items[WorkstationKey] = workstationId;
@@ -47,8 +48,46 @@ internal static class PatronEndpoints
         });
 
         var routes = app.MapGroup(Prefix).AllowAnonymous();
+        foreach (var action in new[] { "quote", "reserve", "complete", "cancel" })
+        {
+            var operation = action;
+            routes.MapPost($"/print/{action}", (HttpContext context, DashboardStore store, PrintBillingRequest request) =>
+            {
+                try
+                {
+                    return Results.Ok(store.GetPrintQuote(Workstation(context), request, operation));
+                }
+                catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+                {
+                    return Results.Conflict(new { message = ex.Message });
+                }
+            });
+        }
         routes.MapGet("/settings", (DashboardStore store) =>
             Results.Ok(new PatronSignInSettings(store.GetPatronSignInMode())));
+        routes.MapGet("/blocklist", (DashboardStore store) =>
+        {
+            try
+            {
+                return Results.Ok(store.GetAppBlocklist());
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.Conflict(new { message = ex.Message });
+            }
+        });
+        routes.MapPost("/inventory", (HttpContext context, DashboardStore store, AppInventoryRequest request) =>
+        {
+            try
+            {
+                store.SetAppInventory(Workstation(context), request.Apps);
+                return Results.NoContent();
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+        });
         routes.MapPost("/reserve", (HttpContext context, DashboardStore store, PatronReservationRequest request) =>
         {
             if (request.RequestId == Guid.Empty || request.Username is null || request.Passcode is null

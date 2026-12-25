@@ -1,7 +1,7 @@
 @inject DashboardStore DashboardStore
 @{
     var currentPage = ViewContext.RouteData.Values["page"]?.ToString();
-    var inSetup = User.IsInRole("Admin") && currentPage is "/Setup" or "/Reports" or "/StaffAccounts" or "/AgentSetup" or "/ChangePassword";
+    var signedIn = User.Identity?.IsAuthenticated == true;
 }
 <!DOCTYPE html>
 <html lang="en">
@@ -14,49 +14,47 @@
 <body class="theme-@DashboardStore.GetPreferences().Theme">
     <header class="topbar">
         <div class="topbar-inner">
-            <a class="brand" asp-page="/Index"><span class="brand-mark">C</span> CLM-RR</a>
-            @if (User.Identity?.IsAuthenticated == true)
+            <a class="brand" asp-page="/Index">
+                <span class="brand-mark" aria-hidden="true">C</span>
+                <span>
+                    <span class="brand-name">CLM-RR</span>
+                    <span class="brand-caption">Library workstation management</span>
+                </span>
+            </a>
+            @if (signedIn)
             {
-                <nav aria-label="Main navigation">
-                    <a asp-page="/Index">Dashboard</a>
-                    @if (User.IsInRole("Admin"))
-                    {
-                        <a asp-page="/Setup">Setup</a>
-                    }
-                </nav>
-                <form method="post" asp-page="/Logout">
+                <span class="badge">@(User.IsInRole("Admin") ? "Admin" : "Operator")</span>
+                <form class="signout" method="post" asp-page="/Logout">
                     <button class="button button-quiet" type="submit">Sign out</button>
                 </form>
             }
         </div>
     </header>
-    @if (User.Identity?.IsAuthenticated == true)
+    @if (signedIn)
     {
-        <div class="subbar">
-            <nav class="subnav" aria-label="@(inSetup ? "Setup" : "Dashboard") navigation">
-                @if (inSetup)
+        <div class="tabs-bar">
+            <nav class="page-tabs" aria-label="Dashboard navigation">
+                <a asp-page="/Index" aria-current="@(currentPage == "/Index" ? "page" : null)">Overview</a>
+                @if (User.IsInRole("Admin"))
                 {
-                    <a asp-page="/Setup">Settings &amp; patron accounts</a>
-                    <a asp-page="/Reports">Reports</a>
-                    <a asp-page="/StaffAccounts">Staff accounts</a>
-                    <a asp-page="/ChangePassword">Admin password</a>
+                    <a asp-page="/Workstations" aria-current="@(currentPage is "/Workstations" or "/AgentSetup" ? "page" : null)">Workstations</a>
                 }
-                else
+                <a asp-page="/PublicLogins" aria-current="@(currentPage == "/PublicLogins" ? "page" : null)">Print balances</a>
+                @if (User.IsInRole("Admin"))
                 {
-                    <a asp-page="/Index">Overview</a>
-                    <a asp-page="/Workstations">Workstations</a>
-                    <a asp-page="/PublicLogins">Print balances</a>
-                    @if (!User.IsInRole("Admin"))
-                    {
-                        <a asp-page="/ChangePassword">My password</a>
-                    }
+                    <a asp-page="/Reports" aria-current="@(currentPage == "/Reports" ? "page" : null)">Reports</a>
+                    <a asp-page="/Setup" aria-current="@(currentPage is "/Setup" or "/Rooms" ? "page" : null)">Settings</a>
+                    <a asp-page="/StaffAccounts" aria-current="@(currentPage == "/StaffAccounts" ? "page" : null)">Staff accounts</a>
                 }
+                <a asp-page="/ChangePassword" aria-current="@(currentPage == "/ChangePassword" ? "page" : null)">My password</a>
+                <a asp-page="/About" aria-current="@(currentPage == "/About" ? "page" : null)">About</a>
             </nav>
         </div>
     }
     <main class="container">
         @RenderBody()
     </main>
-    <footer class="footer">CLM-RR &middot; Local library dashboard</footer>
+    <footer class="footer">CLM-RR &middot; Southern Maine Technology Initiative &middot; <a asp-page="/About">About</a></footer>
+    <script src="~/js/site.js" asp-append-version="true" defer></script>
 </body>
 </html>

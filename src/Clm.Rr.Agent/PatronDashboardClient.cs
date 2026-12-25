@@ -27,6 +27,44 @@ internal sealed class PatronDashboardClient : IDisposable
         return SendAsync("reserve", new PatronReservationRequest(id, username, passcode), cancellationToken);
     }
 
+    public async Task<PrintQuote> PrintAsync(PrintBillingRequest request, string action, CancellationToken token)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, $"print/{action}"),
+            request, token);
+        if (response.StatusCode == HttpStatusCode.Conflict)
+        {
+            var error = await response.Content.ReadFromJsonAsync<PrintError>(token);
+            throw new InvalidOperationException(error?.Message ?? "The print request was declined.");
+        }
+
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<PrintQuote>(token)
+            ?? throw new InvalidDataException("The dashboard returned an empty print response.");
+    }
+
+    private sealed record PrintError(string Message);
+
+    public async Task ReportInventoryAsync(InventoryApp[] apps, CancellationToken cancellationToken)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, "inventory"),
+            new AppInventoryRequest(apps), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<AppBlocklistSettings> GetAppBlocklistAsync(CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(new Uri(endpoint, "blocklist"), cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var settings = await response.Content.ReadFromJsonAsync<AppBlocklistSettings>(cancellationToken)
+            ?? throw new InvalidDataException("The dashboard returned an empty app blocklist.");
+        if (!AppInventoryRules.IsValidBlocklist(settings.Apps))
+        {
+            throw new InvalidDataException("The dashboard returned an invalid app blocklist.");
+        }
+
+        return settings;
+    }
+
     public async Task<string> SignInModeAsync(CancellationToken cancellationToken)
     {
         using var response = await client.GetAsync(new Uri(endpoint, "settings"), cancellationToken);

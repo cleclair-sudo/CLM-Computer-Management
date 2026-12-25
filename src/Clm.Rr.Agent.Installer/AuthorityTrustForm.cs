@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
+using Clm.Rr.WindowsUi;
 
 namespace Clm.Rr.Agent.Installer;
 
@@ -13,29 +14,32 @@ internal sealed class AuthorityTrustForm : Form
         this.certificate = certificate;
         Text = "Trust certificate authority";
         StartPosition = FormStartPosition.CenterParent;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new Size(520, 300);
+        ClientSize = new Size(620, 430);
+        MinimumSize = new Size(520, 360);
 
+        var content = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(18),
+            Dock = DockStyle.Top,
+            Padding = new Padding(22),
             ColumnCount = 1,
             AutoSize = true
         };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.Controls.Add(new Label
         {
             Text = $"Authority: {certificate.Subject}\n\nSHA-256: {certificate.GetCertHashString(HashAlgorithmName.SHA256)}",
             AutoSize = true,
-            MaximumSize = new Size(480, 0)
+            MaximumSize = new Size(540, 0)
         });
         layout.Controls.Add(new Label
         {
             Text = "Enter the expected SHA-256 fingerprint obtained separately from a trusted source:",
             AutoSize = true,
-            MaximumSize = new Size(480, 0),
+            MaximumSize = new Size(540, 0),
             Margin = new Padding(3, 12, 3, 3)
         });
         layout.Controls.Add(expected);
@@ -43,13 +47,24 @@ internal sealed class AuthorityTrustForm : Form
         {
             Text = "Trusting this authority affects all users and applications on this computer.",
             AutoSize = true,
-            MaximumSize = new Size(480, 0),
+            MaximumSize = new Size(540, 0),
             Margin = new Padding(3, 12, 3, 3)
         });
-        var trust = new Button { Text = "Verify and install", AutoSize = true, Anchor = AnchorStyles.Right };
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 68,
+            Padding = new Padding(18, 8, 18, 8),
+            FlowDirection = FlowDirection.RightToLeft
+        };
+        var trust = new Button { Text = "Verify and install", AutoSize = true };
         trust.Click += InstallClick;
-        layout.Controls.Add(trust);
-        Controls.Add(layout);
+        footer.Controls.Add(trust);
+        content.Controls.Add(layout);
+        Controls.Add(content);
+        Controls.Add(footer);
+        Controls.Add(AgentTheme.Header("Trust an authority", "Review the certificate before changing Windows trust"));
+        AgentTheme.Apply(this);
         AcceptButton = trust;
     }
 

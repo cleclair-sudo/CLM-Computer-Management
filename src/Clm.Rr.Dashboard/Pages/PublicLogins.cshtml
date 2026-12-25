@@ -12,7 +12,7 @@
 </div>
 <div class="notice notice-info">
     Patron sign-in, daily reuse, and automatic credit resets are experimental and not validated.
-    Administrators can add patron accounts in Setup.
+    Administrators can add patron accounts under Settings &gt; Patron access.
 </div>
 @if (TempData["Message"] is string message)
 {
@@ -54,17 +54,8 @@
             </div>
             <button class="button button-primary" type="submit">Add credit</button>
         </form>
-        <form method="post" asp-page-handler="Charge" class="inline-form">
-            <input type="hidden" name="operationId" value="@Guid.NewGuid()" />
-            <input type="hidden" name="loginId" value="@Model.Login.Id" />
-            <input type="hidden" name="Username" value="@Model.Login.Username" />
-            <div>
-                <label for="charge-amount">Print charge ($)</label>
-                <input id="charge-amount" name="amount" type="number" min="0.01" step="0.01" required />
-            </div>
-            <button class="button" type="submit">Record charge</button>
-        </form>
-        <p class="hint">A charge cannot exceed the available credit. Payments are handled outside this system.</p>
+        <p class="hint">The workstation agent automatically deducts print costs after Windows confirms submission.
+            Payments are handled outside this system.</p>
     </section>
     <section class="card">
         <h2>Credit history</h2>

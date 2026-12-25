@@ -6,12 +6,14 @@ using System.Text.Json;
 
 namespace Clm.Rr.Agent;
 
-public sealed record AgentConfig(string ServerUrl, Guid WorkstationId, string Key)
+public sealed record AgentConfig(string ServerUrl, Guid WorkstationId, string Key,
+    string? PrintQueueName = null, string? PrinterName = null)
 {
     private static readonly string DirectoryPath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CLM-RR-Agent");
 
     public static string LogPath => Path.Combine(DirectoryPath, "agent.log");
+    internal static string CleanupStatePath => Path.Combine(DirectoryPath, "guest-profile-cleanup.json");
     private static string ConfigPath => Path.Combine(DirectoryPath, "agent.dat");
 
     public static void Save(AgentConfig config)
@@ -95,6 +97,15 @@ public sealed record AgentConfig(string ServerUrl, Guid WorkstationId, string Ke
             || config.Key is null || config.Key.Length != 64 || !config.Key.All(Uri.IsHexDigit))
         {
             throw new ArgumentException("Enter a valid workstation ID and agent key.");
+        }
+
+        if ((config.PrintQueueName is null) != (config.PrinterName is null)
+            || new[] { config.PrintQueueName, config.PrinterName }.Any(name => name is not null
+                && (string.IsNullOrWhiteSpace(name) || name.Length > 200 || name.Any(char.IsControl)
+                    || name.Contains('\\')))
+            || (config.PrintQueueName is not null && config.PrintQueueName == config.PrinterName))
+        {
+            throw new ArgumentException("Choose a local destination printer and a different CLM queue name.");
         }
     }
 }

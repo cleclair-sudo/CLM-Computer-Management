@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Framed glass window with four panes</title>
+  <defs>
+    <linearGradient id="glass" x2="1" y2="1">
+      <stop stop-color="#edf9ff"/>
+      <stop offset="1" stop-color="#80b9d1"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="9" width="47" height="50" rx="2" fill="#273342" opacity=".16"/>
+  <rect x="8" y="6" width="48" height="49" rx="2" fill="#e0e5e7" stroke="#7b8c97" stroke-width="2"/>
+  <path d="M12 10h18v19H12zm22 0h18v19H34zM12 33h18v18H12zm22 0h18v18H34z" fill="url(#glass)" stroke="#97b5c4"/>
+  <path d="m14 24 12-12m10 12 12-12M14 47l12-12m10 12 12-12" stroke="#fff" stroke-width="2" opacity=".65"/>
+  <path d="M32 8v45M10 31h44" stroke="#f8fafb" stroke-width="3"/>
+  <rect x="5" y="54" width="54" height="5" rx="1" fill="#acb8bf" stroke="#7b8c97"/>
+</svg>

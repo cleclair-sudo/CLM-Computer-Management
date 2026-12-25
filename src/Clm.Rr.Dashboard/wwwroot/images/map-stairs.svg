@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>Stairway with treads, handrails, and an upward direction arrow</title>
+  <defs>
+    <linearGradient id="step" x2="0" y2="1">
+      <stop stop-color="#e9edf0"/>
+      <stop offset="1" stop-color="#a0afb9"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="9" width="46" height="50" rx="2" fill="#273342" opacity=".16"/>
+  <rect x="10" y="6" width="44" height="49" fill="#8e9da7" stroke="#657b88"/>
+  <g fill="url(#step)" stroke="#81949f">
+    <path d="M11 7h42v6H11zM11 14h42v6H11zM11 21h42v6H11zM11 28h42v6H11zM11 35h42v6H11zM11 42h42v6H11zM11 49h42v6H11z"/>
+  </g>
+  <path d="M6 9v43M58 9v43" stroke="#465e6c" stroke-width="3" stroke-linecap="round"/>
+  <path d="M6 15h4M6 46h4M54 15h4M54 46h4" stroke="#465e6c" stroke-width="2"/>
+  <path d="M32 46V17m-6 6 6-6 6 6" fill="none" stroke="#445f70" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

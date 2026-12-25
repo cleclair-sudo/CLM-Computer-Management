@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <title>L-shaped service desk with a monitor and keyboard</title>
+  <defs>
+    <linearGradient id="wood" x2="0" y2="1">
+      <stop stop-color="#e9cda5"/>
+      <stop offset="1" stop-color="#b78858"/>
+    </linearGradient>
+    <linearGradient id="screen" x2="1" y2="1">
+      <stop stop-color="#99cadc"/>
+      <stop offset="1" stop-color="#326478"/>
+    </linearGradient>
+  </defs>
+  <path d="M8 12h51v24H25v23H8z" fill="#273342" opacity=".16"/>
+  <path d="M6 8h51v24H22v23H6z" fill="url(#wood)" stroke="#865830" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M9 11h45M9 15v37" fill="none" stroke="#f9e6c8" opacity=".7"/>
+  <rect x="31" y="9" width="19" height="11" rx="2" fill="#334552"/>
+  <rect x="33" y="11" width="15" height="7" rx="1" fill="url(#screen)"/>
+  <rect x="39" y="20" width="3" height="2" fill="#334552"/>
+  <rect x="29" y="24" width="21" height="5" rx="1" fill="#d9e1e5" stroke="#87949d"/>
+  <path d="M32 26h15" stroke="#87949d" stroke-dasharray="1 1"/>
+  <rect x="10" y="32" width="8" height="13" rx="1" fill="#b95e50"/>
+  <path d="M12 34h4M12 37h4M12 40h4" stroke="#f9e4c9"/>
+  <circle cx="13" cy="49" r="3" fill="#f7f5ed" stroke="#8c969d"/>
+</svg>

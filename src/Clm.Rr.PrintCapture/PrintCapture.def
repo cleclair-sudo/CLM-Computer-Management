@@ -1,0 +1,3 @@
+LIBRARY Clm.Rr.PrintCapture.dll
+EXPORTS
+    InitializePrintMonitor2=ClmInitializeMonitor2

@@ -1,4 +1,5 @@
 using Clm.Rr.Agent;
+using Clm.Rr.WindowsUi;
 using System.Text.Json;
 
 namespace Clm.Rr.Agent.Installer;
@@ -17,40 +18,65 @@ internal sealed class SetupForm : Form
     {
         Text = "CLM workstation agent setup";
         StartPosition = FormStartPosition.CenterScreen;
-        FormBorderStyle = FormBorderStyle.FixedDialog;
+        FormBorderStyle = FormBorderStyle.Sizable;
         MaximizeBox = false;
-        ClientSize = new Size(520, 435);
+        ClientSize = new Size(620, 560);
+        MinimumSize = new Size(520, 440);
 
+        var content = new Panel { Dock = DockStyle.Fill, AutoScroll = true };
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill,
-            Padding = new Padding(18),
+            Dock = DockStyle.Top,
+            Padding = new Padding(22),
             ColumnCount = 1,
-            RowCount = 10,
             AutoSize = true
         };
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        layout.Controls.Add(new Label
+        {
+            Text = "Connect this workstation",
+            AutoSize = true,
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            Margin = new Padding(3, 0, 3, 8)
+        });
         layout.Controls.Add(new Label
         {
             Text = "The library sign-in screen starts in LIBRARY GUEST. Setup does not change its Windows password.",
             AutoSize = true,
-            MaximumSize = new Size(470, 0)
+            MaximumSize = new Size(540, 0)
         });
         AddField(layout, "Dashboard HTTPS URL", url);
         AddField(layout, "Workstation ID", workstation);
         keyLabel = AddField(layout, "Agent key", key);
-        var trust = new Button { Text = "Install trusted authority...", AutoSize = true, Anchor = AnchorStyles.Left };
+        var trust = new Button
+        {
+            Text = "Install trusted authority...",
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            Tag = "secondary"
+        };
         trust.Click += (_, _) => AuthorityTrustForm.ShowSetup(this);
         layout.Controls.Add(trust);
         layout.Controls.Add(new Label
         {
             Text = "Create the ID and key in Workstations > Agent setup. Updates can keep the existing key.",
             AutoSize = true,
-            MaximumSize = new Size(470, 0)
+            MaximumSize = new Size(540, 0)
         });
-        install.Anchor = AnchorStyles.Right;
+        var footer = new FlowLayoutPanel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 68,
+            Padding = new Padding(18, 8, 18, 8),
+            FlowDirection = FlowDirection.RightToLeft
+        };
         install.Click += InstallClick;
-        layout.Controls.Add(install);
-        Controls.Add(layout);
+        footer.Controls.Add(install);
+        content.Controls.Add(layout);
+        Controls.Add(content);
+        Controls.Add(footer);
+        Controls.Add(AgentTheme.Header("Workstation setup", "Connect this computer to your library dashboard"));
+        AgentTheme.Apply(this);
         AcceptButton = install;
         Shown += (_, _) => LoadExistingConfiguration();
     }
@@ -137,11 +163,34 @@ internal sealed class SetupForm : Form
                     agentKey = current.Key;
                 }
 
-                var config = new AgentConfig(url.Text.Trim(), id, agentKey);
+                var config = savedUrl is null
+                    ? new AgentConfig(url.Text.Trim(), id, agentKey)
+                    : AgentConfig.Load() with { ServerUrl = url.Text.Trim(), WorkstationId = id, Key = agentKey };
                 AgentConfig.Validate(config);
                 updated = AgentInstaller.Install(config);
                 AgentInstaller.EnsureTrayInstalled();
                 PatronStartup.Install(guest);
+                try
+                {
+                    GuestCleanupStartup.Install();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+                    or System.ComponentModel.Win32Exception or System.Security.SecurityException)
+                {
+                    throw new InvalidOperationException(
+                        $"Agent files or settings may already have changed, but guest cleanup task setup failed: {ex.Message}", ex);
+                }
+                try
+                {
+                    GuestTaskManagerPolicy.EnsureDefault();
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
+                    or System.ComponentModel.Win32Exception or System.Security.SecurityException
+                    or System.Runtime.InteropServices.COMException or InvalidCastException)
+                {
+                    throw new InvalidOperationException(
+                        $"Agent files or settings may already have changed, but guest Task Manager policy setup failed: {ex.Message}", ex);
+                }
                 AgentInstaller.EnsureServiceRunning();
                 try
                 {
@@ -174,7 +223,7 @@ internal sealed class SetupForm : Form
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
             or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
             or System.ServiceProcess.TimeoutException or System.Security.Cryptography.CryptographicException
-            or System.Security.SecurityException or JsonException)
+            or System.Security.SecurityException or System.Runtime.InteropServices.COMException or JsonException)
         {
             MessageBox.Show(this, ex.Message, "Installation failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }

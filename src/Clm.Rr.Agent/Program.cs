@@ -2,6 +2,23 @@ using Clm.Rr.Agent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
+if (args.Length == 1 && args[0].Equals("cleanup", StringComparison.OrdinalIgnoreCase))
+{
+    try
+    {
+        GuestProfileCleanup.Complete(signOutGuests: false);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        or System.ComponentModel.Win32Exception or System.Security.SecurityException
+        or System.Text.Json.JsonException or ArgumentException)
+    {
+        AgentWorker.Log($"Guest profile cleanup is waiting: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
 if (args.Length == 1 && args[0].Equals("setup", StringComparison.OrdinalIgnoreCase))
 {
     Console.Write("Dashboard HTTPS URL (for example https://192.168.1.10): ");
@@ -23,12 +40,14 @@ if (args.Length == 1 && args[0].Equals("setup", StringComparison.OrdinalIgnoreCa
 
 if (args.Length != 0)
 {
-    throw new ArgumentException("Run without arguments, or use 'setup' to configure the agent.");
+    throw new ArgumentException("Run without arguments, or use 'setup' or 'cleanup'.");
 }
 
 var builder = Host.CreateApplicationBuilder(args);
 builder.Services.AddWindowsService(options => options.ServiceName = "CLM-RR Agent");
 builder.Services.AddHostedService<AgentWorker>();
+builder.Services.AddHostedService<AppInventoryReporter>();
+builder.Services.AddHostedService<LockdownWorker>();
 builder.Services.AddHostedService<PatronCoordinator>();
 await builder.Build().RunAsync();
 

@@ -7,7 +7,7 @@
     <div>
         <div class="eyebrow">SETUP</div>
         <h1>Staff accounts</h1>
-        <p>Give each staff member their own dashboard login.</p>
+        <p>Give each staff member their own login and access level.</p>
     </div>
 </div>
 @if (TempData["Message"] is string message)
@@ -20,10 +20,20 @@
 }
 <section class="card">
     <h2>Add staff</h2>
+    <p>Operators can use the overview, workstation session controls, and print balances.
+        They cannot access settings, room editing, reports, workstation setup, or staff accounts.
+        Admins have full dashboard access.</p>
     <form method="post" asp-page-handler="Add" class="inline-form">
         <div>
             <label for="username">Username</label>
             <input id="username" name="username" maxlength="64" required />
+        </div>
+        <div>
+            <label for="role">Access level</label>
+            <select id="role" name="role" required>
+                <option value="Operator">Operator</option>
+                <option value="Admin">Admin</option>
+            </select>
         </div>
         <div>
             <label for="password">Password (at least 12 characters)</label>
@@ -34,6 +44,8 @@
 </section>
 <section class="card">
     <h2>Staff logins</h2>
+    <p>The built-in admin account always retains full access. Changing a staff member's
+        access level signs them out on their next request.</p>
     @if (Model.Accounts.Length == 0)
     {
         <div class="empty">No staff accounts yet.</div>
@@ -46,6 +58,7 @@
                     <tr>
                         <th>Username</th>
                         <th>Status</th>
+                        <th>Access level</th>
                         <th>Reset password</th>
                         <th></th>
                     </tr>
@@ -56,6 +69,16 @@
                         <tr>
                             <td>@account.Username</td>
                             <td>@(account.Enabled ? "Enabled" : "Disabled")</td>
+                            <td>
+                                <form method="post" asp-page-handler="Role" class="charge-form">
+                                    <input type="hidden" name="username" value="@account.Username" />
+                                    <select name="role" aria-label="Access level for @account.Username" required>
+                                        <option value="Operator" selected="@(account.Role == "Operator")">Operator</option>
+                                        <option value="Admin" selected="@(account.Role == "Admin")">Admin</option>
+                                    </select>
+                                    <button class="button button-small" type="submit">Save</button>
+                                </form>
+                            </td>
                             <td>
                                 <form method="post" asp-page-handler="Password" class="charge-form">
                                     <input type="hidden" name="username" value="@account.Username" />

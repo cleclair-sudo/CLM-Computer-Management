@@ -38,7 +38,7 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, 0, permissions);
             await pipe.WaitForConnectionAsync(cancellationToken);
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            timeout.CancelAfter(TimeSpan.FromSeconds(150));
             try
             {
                 var header = new byte[4];
@@ -77,6 +77,10 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                             || !request.Passcode.All(ch => ch >= '0' && ch <= '9'))
                         {
                             result = new PatronResponse("login", "Enter valid sign-in details.", null);
+                        }
+                        else if (request.Action is "status" or "print" or "cancel-print")
+                        {
+                            result = await coordinator.PrintRequestAsync(session, request, timeout.Token);
                         }
                         else
                         {

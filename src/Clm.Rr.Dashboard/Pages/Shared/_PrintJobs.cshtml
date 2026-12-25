@@ -1,0 +1,47 @@
+@model PrintJobSummary[]
+@if (Model.Length == 0)
+{
+    <div class="empty">No print jobs reported yet.</div>
+}
+else
+{
+    <div class="table-wrap">
+        <table>
+            <caption class="hint">Newest jobs first, up to 15. Confirmation means Windows accepted submission, not proof of paper output.</caption>
+            <thead>
+                <tr>
+                    <th>Time</th>
+                    <th>Workstation</th>
+                    <th>Document pages</th>
+                    <th>Printing</th>
+                    <th>Billed pages</th>
+                    <th>Cost</th>
+                    <th>Status</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var job in Model)
+                {
+                    <tr>
+                        <td>
+                            @if (job.Time is not null)
+                            {
+                                <time datetime="@job.Time.Value.ToString("O")">@job.Time.Value.ToLocalTime().ToString("MMM d, h:mm:ss tt")</time>
+                            }
+                            else
+                            {
+                                <span>Not recorded</span>
+                            }
+                        </td>
+                        <td>@job.Workstation</td>
+                        <td>@job.Pages</td>
+                        <td>@(job.Duplex ? "Double-sided" : "Single-sided")</td>
+                        <td>@job.BilledPages</td>
+                        <td>$@((job.CostCents / 100m).ToString("F2", CultureInfo.InvariantCulture))</td>
+                        <td>@job.Status</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}

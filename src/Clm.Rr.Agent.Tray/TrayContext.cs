@@ -1,8 +1,12 @@
+using System.ComponentModel;
+using System.Security.Principal;
+
 namespace Clm.Rr.Agent.Tray;
 
 internal sealed class TrayContext : ApplicationContext
 {
     private readonly NotifyIcon icon;
+    private readonly StaffHotkey? hotkey;
 
     public TrayContext()
     {
@@ -17,6 +21,20 @@ internal sealed class TrayContext : ApplicationContext
             Visible = true
         };
         icon.DoubleClick += (_, _) => OpenControls();
+        using var identity = WindowsIdentity.GetCurrent();
+        if (string.Equals(identity.Name, $@"{Environment.MachineName}\LIBRARY GUEST",
+            StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                hotkey = new StaffHotkey(OpenControls);
+            }
+            catch (Win32Exception ex)
+            {
+                MessageBox.Show($"Ctrl+Shift+L could not be registered: {ex.Message}",
+                    "CLM agent controls", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
     }
 
     private static void OpenControls()
@@ -38,6 +56,7 @@ internal sealed class TrayContext : ApplicationContext
 
     protected override void ExitThreadCore()
     {
+        hotkey?.Dispose();
         icon.Visible = false;
         icon.Dispose();
         base.ExitThreadCore();

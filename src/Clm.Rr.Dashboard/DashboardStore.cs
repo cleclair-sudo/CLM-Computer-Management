@@ -6,7 +6,7 @@ using Microsoft.AspNetCore.Identity;
 
 namespace Clm.Rr.Dashboard;
 
-public sealed record Workstation(Guid Id, string Name);
+public sealed record Workstation(Guid Id, string Name, Guid? RoomId = null, int? Column = null, int? Row = null);
 
 public sealed record ManualSession(
     Guid Id,
@@ -22,7 +22,8 @@ public sealed record ManualSession(
 
 public sealed record AccountInfo(string PasswordHash, string SecurityStamp, bool ChangeRequired);
 
-public sealed record StaffAccount(string Username, string PasswordHash, string SecurityStamp, bool Enabled);
+public sealed record StaffAccount(string Username, string PasswordHash, string SecurityStamp, bool Enabled,
+    string Role = "Operator");
 
 public sealed record StaffIdentity(string Username, string Role, string SecurityStamp, bool ChangeRequired);
 
@@ -30,6 +31,8 @@ public sealed record DashboardPreferences(
     string Theme, string[] NotificationEmails, bool WorkstationOffline, bool AgentErrors, bool DashboardErrors);
 
 public sealed record AgentCredential(Guid WorkstationId, string KeyHash);
+
+public sealed record WorkstationAppInventory(Guid WorkstationId, DateTimeOffset ReportedAt, InventoryApp[] Apps);
 
 public sealed record DashboardData(
     int Version,
@@ -51,7 +54,15 @@ public sealed record DashboardData(
     DashboardPreferences? Preferences = null,
     string? PatronSignInMode = null,
     int? PatronPasscodeMigration = null,
-    string? PasscodeIndexKeyId = null);
+    string? PasscodeIndexKeyId = null,
+    WorkstationAppInventory[]? AppInventories = null,
+    string[]? AppBlocklist = null,
+    BlockedApp[]? BlockedApps = null,
+    RoomMap[]? Rooms = null,
+    int PrintPriceCents = 30,
+    PrintJobCharge[]? PrintJobs = null,
+    bool CountDuplexAsTwoPages = false,
+    DateOnly? LastPrintClosingReset = null);
 
 public sealed partial class DashboardStore : IDisposable
 {
@@ -149,7 +160,7 @@ public sealed partial class DashboardStore : IDisposable
             }
 
             return staff?.Enabled == true
-                ? new StaffIdentity(staff.Username, "Staff", staff.SecurityStamp, false)
+                ? new StaffIdentity(staff.Username, staff.Role, staff.SecurityStamp, false)
                 : null;
         }
     }
@@ -163,8 +174,9 @@ public sealed partial class DashboardStore : IDisposable
                 return data.Account.SecurityStamp;
             }
 
-            return role == "Staff"
+            return role is "Operator" or "Admin"
                 ? (data.StaffAccounts ?? []).FirstOrDefault(item => item.Enabled
+                    && item.Role == role
                     && string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase))?.SecurityStamp
                 : null;
         }
@@ -194,7 +206,7 @@ public sealed partial class DashboardStore : IDisposable
 
             var staff = (data.StaffAccounts ?? []).FirstOrDefault(item => item.Enabled
                 && string.Equals(item.Username, username, StringComparison.OrdinalIgnoreCase));
-            if (role != "Staff" || staff is null
+            if (staff is null || staff.Role != role
                 || hasher.VerifyHashedPassword(new object(), staff.PasswordHash, currentPassword)
                     == PasswordVerificationResult.Failed)
             {
@@ -243,6 +255,14 @@ public sealed partial class DashboardStore : IDisposable
                 Preferences = data.Preferences is null
                     ? null
                     : data.Preferences with { NotificationEmails = (string[])data.Preferences.NotificationEmails.Clone() },
+                AppInventories = data.AppInventories?.Select(item => item with
+                {
+                    Apps = (InventoryApp[])item.Apps.Clone()
+                }).ToArray(),
+                AppBlocklist = data.AppBlocklist is null ? null : (string[])data.AppBlocklist.Clone(),
+                BlockedApps = data.BlockedApps is null ? null : (BlockedApp[])data.BlockedApps.Clone(),
+                Rooms = data.Rooms is null ? null : (RoomMap[])data.Rooms.Clone(),
+                PrintJobs = data.PrintJobs is null ? null : (PrintJobCharge[])data.PrintJobs.Clone(),
                 Hours = data.Hours is null ? null : data.Hours with
                 {
                     Weekly = (WeeklyHours[])data.Hours.Weekly.Clone(),
@@ -252,7 +272,7 @@ public sealed partial class DashboardStore : IDisposable
         }
     }
 
-    public void AddWorkstation(string name)
+    public void AddWorkstation(string name, Guid? roomId = null, int? column = null, int? row = null)
     {
         name = name.Trim();
         if (name.Length is < 1 or > 80)
@@ -267,7 +287,8 @@ public sealed partial class DashboardStore : IDisposable
                 throw new InvalidOperationException("A workstation with that name already exists.");
             }
 
-            var item = new Workstation(Guid.NewGuid(), name);
+            ValidateLocation(data, null, roomId, column, row);
+            var item = new Workstation(Guid.NewGuid(), name, roomId, column, row);
             Commit(data with { Workstations = [.. data.Workstations, item] });
         }
     }
@@ -511,7 +532,7 @@ public sealed partial class DashboardStore : IDisposable
                 return false;
             }
 
-            if (charge && amountCents > login.PrintCreditCents)
+            if (charge && amountCents > AvailablePrintCredit(login))
             {
                 throw new InvalidOperationException("The charge cannot exceed the available print credit.");
             }
@@ -629,7 +650,8 @@ public sealed partial class DashboardStore : IDisposable
         if (staff.Any(item => item is null || string.IsNullOrWhiteSpace(item.Username)
                 || item.Username.Length > 64 || item.Username.Any(char.IsControl)
                 || item.Username.Equals("admin", StringComparison.OrdinalIgnoreCase)
-                || string.IsNullOrWhiteSpace(item.PasswordHash) || string.IsNullOrWhiteSpace(item.SecurityStamp))
+                || string.IsNullOrWhiteSpace(item.PasswordHash) || string.IsNullOrWhiteSpace(item.SecurityStamp)
+                || item.Role is not ("Operator" or "Admin"))
             || staff.Select(item => item.Username).Distinct(StringComparer.OrdinalIgnoreCase).Count() != staff.Length)
         {
             throw new InvalidDataException("The dashboard data file contains invalid staff accounts.");
@@ -704,7 +726,7 @@ public sealed partial class DashboardStore : IDisposable
             || logins.Select(item => item.Id).Distinct().Count() != logins.Length
             || logins.Select(item => item.Username).Distinct(StringComparer.OrdinalIgnoreCase).Count() != logins.Length
             || entries.Any(item => item is null || item.Id == Guid.Empty || item.AmountCents < 0
-                || item.Action is not ("Starting credit" or "Credit added" or "Print charge" or "Daily reset")
+                || item.Action is not ("Starting credit" or "Credit added" or "Print charge" or "Daily reset" or "Closing reset")
                 || !logins.Any(login => login.Id == item.LoginId))
             || entries.Select(item => item.Id).Distinct().Count() != entries.Length)
         {
@@ -720,6 +742,9 @@ public sealed partial class DashboardStore : IDisposable
             throw new InvalidDataException("The dashboard data file contains invalid patron sign-in settings.");
         }
 
+        ValidateAppSettings(value);
+        ValidateRoomMaps(value);
+        ValidatePrinting(value);
         ValidatePatronSessions(value);
     }
 

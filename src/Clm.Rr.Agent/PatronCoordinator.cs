@@ -14,14 +14,17 @@ internal sealed class PatronCoordinator : BackgroundService
     private bool ready;
     private bool busy;
     private string signInMode = "both";
+    private PrintManager? printing;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         try
         {
             PatronServiceAccess.AllowGuestVerification(GuestAccount.Find());
-            using var client = new PatronDashboardClient(AgentConfig.Load());
+            var config = AgentConfig.Load();
+            using var client = new PatronDashboardClient(config);
             dashboard = client;
+            printing = new PrintManager(config, client);
             var pipe = new PatronPipes(this);
             using var shutdown = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
             var tasks = new[]
@@ -97,6 +100,23 @@ internal sealed class PatronCoordinator : BackgroundService
                 return new PatronResponse("login", "Sign-in was not accepted. Check your details or ask staff.", null);
             }
 
+            lock (gate)
+            {
+                unstarted = id;
+            }
+
+            try
+            {
+                GuestProfileCleanup.Begin(windowsSession);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                or Win32Exception or System.Security.SecurityException or ArgumentException)
+            {
+                AgentWorker.Log($"Could not prepare guest profile cleanup: {ex.Message}");
+                return new PatronResponse("unavailable",
+                    "This computer could not prepare session cleanup. Please ask staff for help.", null);
+            }
+
             var startedAt = clock.GetTimestamp();
             var grant = await dashboard.StartAsync(id, cancellationToken);
             if (grant is null || grant.SessionId != id || grant.State != "active"
@@ -113,6 +133,7 @@ internal sealed class PatronCoordinator : BackgroundService
                 {
                     SeenGuest = true
                 };
+                unstarted = null;
             }
 
             return new PatronResponse("active", null, lease.ServerExpiry,
@@ -155,6 +176,46 @@ internal sealed class PatronCoordinator : BackgroundService
         }
     }
 
+    public async Task<PatronResponse> PrintRequestAsync(int windowsSession, PatronRequest request, CancellationToken token)
+    {
+        ActiveSession? current;
+        lock (gate)
+        {
+            current = active;
+            if (current is null || current.WindowsSession != windowsSession || current.EndRequested
+                || current.Lease.MustEnd())
+            {
+                return GuestRequest(windowsSession, request.Action);
+            }
+        }
+        try
+        {
+            if (request.Action is "print" or "cancel-print")
+            {
+                if (request.PrintJobId is null || request.PrintJobId == Guid.Empty
+                    || (request.Action == "print" && request.PrintPriceCents is not (>= 1 and <= 10000)))
+                {
+                    throw new ArgumentException("Select a valid print job.");
+                }
+                await printing!.ConfirmAsync(current.Lease.SessionId, current.StartedUtc, request.PrintJobId.Value,
+                    request.PrintPriceCents ?? 0, request.CountDuplexAsTwoPages ?? false,
+                    request.Action == "cancel-print", token);
+                return GuestRequest(windowsSession, "status") with
+                {
+                    Message = request.Action == "print" ? "Print submitted to the configured printer." : "Print cancelled."
+                };
+            }
+            var pending = await printing!.PendingAsync(current.Lease.SessionId, current.StartedUtc, token);
+            return GuestRequest(windowsSession, "status") with { Print = pending };
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ArgumentException
+            or UnauthorizedAccessException or System.Xml.XmlException or System.Text.Json.JsonException)
+        {
+            AgentWorker.Log($"Print request failed: {ex.Message}");
+            return GuestRequest(windowsSession, "status") with { Message = ex.Message };
+        }
+    }
+
     public void AbortLogon(int windowsSession)
     {
         lock (gate)
@@ -188,6 +249,7 @@ internal sealed class PatronCoordinator : BackgroundService
                         }
 
                         if (current.Lease.MustEnd()
+                            || sessions.Any(session => session != current.WindowsSession)
                             || (!current.SeenGuest
                                 && clock.GetElapsedTime(current.GrantedAt) >= TimeSpan.FromMinutes(2))
                             || (current.SeenGuest && !sessions.Contains(current.WindowsSession)))
@@ -259,6 +321,12 @@ internal sealed class PatronCoordinator : BackgroundService
             var recovered = false;
             try
             {
+                await printing!.CleanupDocumentsAsync(cancellationToken);
+                if (!GuestProfileCleanup.Complete(signOutGuests: true))
+                {
+                    continue;
+                }
+
                 var mode = await dashboard!.SignInModeAsync(cancellationToken);
                 var session = await dashboard!.CurrentAsync(cancellationToken);
                 if (session is not null)
@@ -286,7 +354,9 @@ internal sealed class PatronCoordinator : BackgroundService
                 recovered = true;
             }
             catch (Exception ex) when (ex is HttpRequestException or IOException
-                or InvalidOperationException or Win32Exception or TaskCanceledException)
+                or InvalidOperationException or Win32Exception or TaskCanceledException
+                or UnauthorizedAccessException or System.Security.SecurityException
+                or System.Text.Json.JsonException or ArgumentException)
             {
                 AgentWorker.Log($"Patron session recovery is waiting: {ex.Message}");
             }
@@ -307,6 +377,16 @@ internal sealed class PatronCoordinator : BackgroundService
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(15));
         while (await timer.WaitForNextTickAsync(cancellationToken))
         {
+            try
+            {
+                await PrintRecovery.CompleteSubmittedAsync(dashboard!, cancellationToken);
+            }
+            catch (Exception ex) when (ex is IOException or HttpRequestException or InvalidOperationException
+                or UnauthorizedAccessException or System.Text.Json.JsonException)
+            {
+                AgentWorker.Log($"Print billing recovery is waiting: {ex.Message}");
+            }
+
             try
             {
                 var mode = await dashboard!.SignInModeAsync(cancellationToken);
@@ -368,6 +448,7 @@ internal sealed class PatronCoordinator : BackgroundService
         public PatronSessionLease Lease { get; } = lease;
         public int WindowsSession { get; } = windowsSession;
         public long GrantedAt { get; } = grantedAt;
+        public DateTime StartedUtc { get; } = DateTime.UtcNow;
         public bool SeenGuest { get; set; }
         public bool EndRequested { get; set; }
     }

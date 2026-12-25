@@ -19,7 +19,7 @@ internal static class AgentPipeClient
         var sent = false;
         var stage = "connect";
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(35));
+        timeout.CancelAfter(TimeSpan.FromSeconds(request.Action == "print" ? 155 : 35));
         using var pipe = new NamedPipeClientStream(".", PatronProtocol.PipeName, PipeDirection.InOut,
             PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
         try

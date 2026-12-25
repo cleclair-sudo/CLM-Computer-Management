@@ -7,7 +7,17 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Clm.Rr.WindowsUi\AgentTheme.cs" Link="AgentTheme.cs" />
+    <Compile Include="..\Clm.Rr.WindowsUi\GuestTaskManagerPolicy.cs" Link="GuestTaskManagerPolicy.cs" />
     <Compile Include="..\Clm.Rr.Agent\AgentConfig.cs" Link="AgentConfig.cs" />
+    <Compile Include="..\Clm.Rr.Agent\GuestAccount.cs" Link="GuestAccount.cs" />
+    <Compile Include="..\Clm.Rr.Agent\GuestSessions.cs" Link="GuestSessions.cs" />
+    <Compile Include="..\Clm.Rr.Agent\LockdownState.cs" Link="LockdownState.cs" />
+    <Compile Include="..\Clm.Rr.Agent\WindowsPolicyCommand.cs" Link="WindowsPolicyCommand.cs" />
+    <Compile Include="..\Clm.Rr.Agent\PatronDashboardClient.cs" Link="PatronDashboardClient.cs" />
+    <Compile Include="..\Clm.Rr.Agent\PrintRecovery.cs" Link="PrintRecovery.cs" />
+    <ProjectReference Include="..\Clm.Rr.Core\Clm.Rr.Core.csproj" />
+    <EmbeddedResource Include="..\..\build-print-capture\Clm.Rr.PrintCapture.dll" LogicalName="Clm.Rr.PrintCapture.dll" />
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 </Project>

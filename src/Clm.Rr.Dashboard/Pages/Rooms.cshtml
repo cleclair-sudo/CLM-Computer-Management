@@ -1,0 +1,239 @@
+@page
+@model RoomsModel
+@{
+    ViewData["Title"] = "Rooms & maps";
+    var rooms = (Model.Data.Rooms ?? []).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    var selected = Model.SelectedRoom;
+}
+<div class="page-heading">
+    <div>
+        <div class="eyebrow">DASHBOARD CONFIGURATION</div>
+        <h1>Rooms &amp; maps</h1>
+        <p>Draw a simple layout and place workstations in each room.</p>
+    </div>
+</div>
+@if (TempData["Message"] is string message)
+{
+    <div class="notice" role="status">@message</div>
+}
+@if (TempData["Error"] is string error)
+{
+    <div class="notice notice-error" role="alert">@error</div>
+}
+<nav class="section-tabs" aria-label="Settings sections">
+    <a asp-page="/Setup" asp-fragment="settings-appearance">Appearance</a>
+    <a asp-page="/Setup" asp-fragment="settings-apps">Blocked apps</a>
+    <a asp-page="/Setup" asp-fragment="settings-patrons">Patron access</a>
+    <a asp-page="/Setup" asp-fragment="settings-hours">Library hours</a>
+    <a asp-page="/Setup" asp-fragment="settings-printing">Printing</a>
+    <a asp-page="/Rooms" aria-current="page">Rooms &amp; maps</a>
+</nav>
+<section class="card">
+    <div class="section-heading">
+        <div>
+            <h2>Rooms</h2>
+            <p>Create a room or choose one to edit its map.</p>
+        </div>
+    </div>
+    <form method="post" asp-page-handler="Add" class="inline-form">
+        <div class="field-grow">
+            <label for="room-name">New room name</label>
+            <input id="room-name" name="name" maxlength="80" required />
+        </div>
+        <button class="button button-primary" type="submit">Add room</button>
+    </form>
+    @if (rooms.Length > 0)
+    {
+        <form method="get" class="inline-form">
+            <div class="field-grow">
+                <label for="room-select">Edit room</label>
+                <select id="room-select" name="room">
+                    @foreach (var room in rooms)
+                    {
+                        <option value="@room.Id" selected="@(room.Id == selected?.Id)">@room.Name</option>
+                    }
+                </select>
+            </div>
+            <button class="button" type="submit">Open room</button>
+        </form>
+    }
+</section>
+@if (selected is not null)
+{
+    var assigned = Model.Data.Workstations.Where(item => item.RoomId == selected.Id)
+        .OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <h2>Edit @selected.Name</h2>
+                <p>Choose a tool, then click or drag across the grid. Tables and service desks can hold workstations.
+                    Choose Text block and click to position an area label.</p>
+            </div>
+        </div>
+        <form method="post" asp-page-handler="SaveMap" data-map-editor>
+            <input type="hidden" name="roomId" value="@selected.Id" />
+            <input type="hidden" name="revision" value="@selected.Revision" />
+            <input type="hidden" name="cells" value="@selected.Cells" data-map-value disabled />
+            <fieldset class="map-tools">
+                <legend>Drawing tool</legend>
+                @foreach (var terrain in RoomMapRules.Terrains)
+                {
+                    <label>
+                        <input type="radio" name="tool" value="@terrain.Code" checked="@(terrain.Code == '.')" />
+                        <span class="terrain-key terrain-@terrain.CssClass" aria-hidden="true"></span>
+                        @terrain.Name
+                    </label>
+                }
+                <label><input type="radio" name="tool" value="label" /> Text block</label>
+            </fieldset>
+            <partial name="_RoomMap" model='new RoomMapView(selected, Model.Markers, "edit")' />
+            <p class="hint" data-map-message role="status">Use arrow keys to move around the grid and Space or Enter to draw.</p>
+            <noscript>
+                <label for="map-cells">Map cells: 240 characters. Tool codes:
+                    @string.Join(", ", RoomMapRules.Terrains.Select(item => $"{item.Code} = {item.Name}"))</label>
+                <textarea id="map-cells" name="cells" rows="4" maxlength="240" required>@selected.Cells</textarea>
+            </noscript>
+            <button class="button button-primary" type="submit">Save map</button>
+        </form>
+    </section>
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <h2>Area text blocks</h2>
+                <p>Name areas such as Children's section, Quiet study, or Circulation.
+                    Save any drawing changes before saving a text block.</p>
+            </div>
+        </div>
+        <form method="post" asp-page-handler="Label" data-map-label-editor>
+            <input type="hidden" name="roomId" value="@selected.Id" />
+            <input type="hidden" name="revision" value="@selected.Revision" />
+            <label for="map-label-select">Text block</label>
+            <select id="map-label-select" name="labelId" data-label-select>
+                <option value="">Add new text block</option>
+                @foreach (var label in selected.Labels ?? [])
+                {
+                    <option value="@label.Id" data-text="@label.Text" data-column="@(label.Column + 1)"
+                            data-row="@(label.Row + 1)" data-width="@label.Width" data-height="@label.Height">@label.Text</option>
+                }
+            </select>
+            <label for="map-label-text">Area name or notes</label>
+            <textarea id="map-label-text" name="text" rows="2" maxlength="@RoomMapRules.MaxLabelText" data-label-text required></textarea>
+            <div class="inline-form">
+                <div>
+                    <label for="map-label-column">Start column</label>
+                    <input id="map-label-column" name="column" type="number" min="1" max="@RoomMapRules.Columns" data-label-column required />
+                </div>
+                <div>
+                    <label for="map-label-row">Start row</label>
+                    <input id="map-label-row" name="row" type="number" min="1" max="@RoomMapRules.Rows" data-label-row required />
+                </div>
+                <div>
+                    <label for="map-label-width">Width (cells)</label>
+                    <input id="map-label-width" name="width" type="number" min="1" max="@RoomMapRules.Columns" value="4" data-label-width required />
+                </div>
+                <div>
+                    <label for="map-label-height">Height (cells)</label>
+                    <input id="map-label-height" name="height" type="number" min="1" max="@RoomMapRules.Rows" value="1" data-label-height required />
+                </div>
+            </div>
+            <p class="hint">Click the map with the Text block tool, or enter coordinates here.
+                Text blocks must fit inside the map without overlapping another text block.</p>
+            <button class="button button-primary" type="submit">Save text block</button>
+        </form>
+        @if (selected.Labels is { Length: > 0 })
+        {
+            <form method="post" asp-page-handler="RemoveLabel" class="inline-form">
+                <input type="hidden" name="roomId" value="@selected.Id" />
+                <input type="hidden" name="revision" value="@selected.Revision" />
+                <div class="field-grow">
+                    <label for="remove-label">Remove text block</label>
+                    <select id="remove-label" name="labelId" required>
+                        <option value="">Choose a text block</option>
+                        @foreach (var label in selected.Labels)
+                        {
+                            <option value="@label.Id">@label.Text</option>
+                        }
+                    </select>
+                </div>
+                <button class="button" type="submit">Remove text block</button>
+            </form>
+        }
+    </section>
+    <section class="card">
+        <div class="section-heading">
+            <div>
+                <h2>Place a workstation</h2>
+                <p>Click an open cell or enter its column and row. Placing an existing workstation moves it from its previous room.</p>
+            </div>
+        </div>
+        @if (Model.Data.Workstations.Length == 0)
+        {
+            <div class="empty">Add a workstation before placing it on a map.</div>
+        }
+        else
+        {
+            <form method="post" asp-page-handler="Place" data-map-placement>
+                <input type="hidden" name="roomId" value="@selected.Id" />
+                <div class="inline-form">
+                    <div class="field-grow">
+                        <label for="place-workstation">Workstation</label>
+                        <select id="place-workstation" name="workstationId" required>
+                            <option value="">Choose a workstation</option>
+                            @foreach (var workstation in Model.Data.Workstations.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+                            {
+                                <option value="@workstation.Id">@workstation.Name</option>
+                            }
+                        </select>
+                    </div>
+                    <div>
+                        <label for="place-column">Column</label>
+                        <input id="place-column" name="column" type="number" min="1" max="@RoomMapRules.Columns" data-map-column required />
+                    </div>
+                    <div>
+                        <label for="place-row">Row</label>
+                        <input id="place-row" name="row" type="number" min="1" max="@RoomMapRules.Rows" data-map-row required />
+                    </div>
+                </div>
+                <partial name="_RoomMap" model='new RoomMapView(selected, Model.Markers, "place")' />
+                <p class="hint" data-placement-message role="status">Choose an open cell, or enter its coordinates.</p>
+                <button class="button button-primary" type="submit">Place workstation</button>
+            </form>
+        }
+        @if (assigned.Length > 0)
+        {
+            <form method="post" asp-page-handler="Remove" class="inline-form">
+                <input type="hidden" name="roomId" value="@selected.Id" />
+                <div class="field-grow">
+                    <label for="remove-workstation">Remove from this room</label>
+                    <select id="remove-workstation" name="workstationId" required>
+                        <option value="">Choose a workstation</option>
+                        @foreach (var workstation in assigned)
+                        {
+                            <option value="@workstation.Id">@workstation.Name</option>
+                        }
+                    </select>
+                </div>
+                <button class="button" type="submit">Remove from room</button>
+            </form>
+        }
+    </section>
+    <section class="card">
+        <h2>Room details</h2>
+        <form method="post" asp-page-handler="Rename" class="inline-form">
+            <input type="hidden" name="roomId" value="@selected.Id" />
+            <input type="hidden" name="revision" value="@selected.Revision" />
+            <div class="field-grow">
+                <label for="rename-room">Room name</label>
+                <input id="rename-room" name="name" value="@selected.Name" maxlength="80" required />
+            </div>
+            <button class="button" type="submit">Rename room</button>
+        </form>
+        <form method="post" asp-page-handler="Delete" class="inline-form">
+            <input type="hidden" name="roomId" value="@selected.Id" />
+            <input type="hidden" name="revision" value="@selected.Revision" />
+            <label><input type="checkbox" name="confirm" value="true" required /> Confirm room deletion</label>
+            <button class="button" type="submit">Delete room</button>
+        </form>
+        <p class="hint">A room can be deleted only after its workstations have been removed or moved.</p>
+    </section>
+}

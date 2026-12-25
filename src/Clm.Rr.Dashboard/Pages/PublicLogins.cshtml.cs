@@ -33,15 +33,10 @@ public sealed class PublicLoginsModel(DashboardStore store) : PageModel
 
     public IActionResult OnPostAdd(Guid operationId, Guid loginId, string? amount)
     {
-        return UpdateCredit(operationId, loginId, amount, charge: false);
+        return UpdateCredit(operationId, loginId, amount);
     }
 
-    public IActionResult OnPostCharge(Guid operationId, Guid loginId, string? amount)
-    {
-        return UpdateCredit(operationId, loginId, amount, charge: true);
-    }
-
-    private IActionResult UpdateCredit(Guid operationId, Guid loginId, string? amount, bool charge)
+    private IActionResult UpdateCredit(Guid operationId, Guid loginId, string? amount)
     {
         var valid = decimal.TryParse(amount, NumberStyles.AllowDecimalPoint,
             CultureInfo.InvariantCulture, out var value);
@@ -55,14 +50,14 @@ public sealed class PublicLoginsModel(DashboardStore store) : PageModel
         try
         {
             var applied = store.AdjustPrintCredit(operationId, loginId, Username ?? "",
-                decimal.ToInt64(value * 100m), charge);
+                decimal.ToInt64(value * 100m), charge: false);
             if (!applied)
             {
                 TempData["Message"] = "That transaction was already recorded.";
             }
             else
             {
-                TempData["Message"] = charge ? "Print charge recorded." : "Print credit added.";
+                TempData["Message"] = "Print credit added.";
             }
         }
         catch (ArgumentException ex)

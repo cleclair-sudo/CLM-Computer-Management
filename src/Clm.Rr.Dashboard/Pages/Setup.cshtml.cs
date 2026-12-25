@@ -6,7 +6,7 @@ using Microsoft.VisualBasic.FileIO;
 
 namespace Clm.Rr.Dashboard.Pages;
 
-[RequestSizeLimit(40 * 1024)]
+[RequestSizeLimit(512 * 1024)]
 public sealed class SetupModel(DashboardStore store) : PageModel
 {
     public OpeningHours? Hours { get; private set; }
@@ -14,9 +14,12 @@ public sealed class SetupModel(DashboardStore store) : PageModel
     public WeeklyHours[] Weekly { get; private set; } = [];
     public int DefaultSessionMinutes { get; private set; }
     public long DefaultPrintCreditCents { get; private set; }
+    public int PrintPriceCents { get; private set; }
+    public bool CountDuplexAsTwoPages { get; private set; }
     public PublicLogin[] PublicLogins { get; private set; } = [];
     public DashboardPreferences Preferences { get; private set; } = null!;
     public string PatronSignInMode { get; private set; } = "both";
+    public AppOption[] AppOptions { get; private set; } = [];
     public HashSet<Guid> DuplicatePasscodes { get; private set; } = [];
     [BindProperty(SupportsGet = true)]
     public string? Search { get; set; }
@@ -27,6 +30,8 @@ public sealed class SetupModel(DashboardStore store) : PageModel
         Hours = data.Hours;
         DefaultSessionMinutes = data.DefaultSessionMinutes ?? 60;
         DefaultPrintCreditCents = data.DefaultPrintCreditCents ?? 0;
+        PrintPriceCents = data.PrintPriceCents;
+        CountDuplexAsTwoPages = data.CountDuplexAsTwoPages;
         PublicLogins = (data.PublicLogins ?? []).Where(item => !item.Deleted
             && (string.IsNullOrWhiteSpace(Search)
                 || item.Username.Contains(Search.Trim(), StringComparison.OrdinalIgnoreCase))).ToArray();
@@ -36,9 +41,91 @@ public sealed class SetupModel(DashboardStore store) : PageModel
             .SelectMany(group => group.Select(item => item.Id)).ToHashSet();
         Preferences = store.GetPreferences();
         PatronSignInMode = store.GetPatronSignInMode();
+        AppOptions = GetAppOptions(data);
         Weekly = Hours?.Weekly ?? Enum.GetValues<DayOfWeek>()
             .Select(day => new WeeklyHours(day, new OpenWindow(true, new TimeOnly(9, 0), new TimeOnly(17, 0))))
             .ToArray();
+    }
+
+    private static AppOption[] GetAppOptions(DashboardData data)
+    {
+        var selected = (data.AppBlocklist ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var reported = (data.AppInventories ?? []).SelectMany(inventory =>
+            inventory.Apps.Select(app => new
+            {
+                app.Name,
+                app.Path,
+                app.Identity,
+                inventory.WorkstationId,
+                inventory.ReportedAt
+            }));
+        var options = reported.GroupBy(app => app.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new AppOption(
+                group.First().Name, group.Key, group.Select(item => item.WorkstationId).Distinct().Count(),
+                group.Max(item => item.ReportedAt), selected.Contains(group.Key),
+                IdentityDescription(group.Select(item => item.Identity).ToArray())))
+            .ToList();
+        var reportedPaths = options.Select(item => item.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in selected.Where(path => !reportedPaths.Contains(path)))
+        {
+            options.Add(new AppOption(path.Split('\\').Last(), path, 0, null, true, "Not available"));
+        }
+
+        return options.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(item => item.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    public IActionResult OnPostPrintPrice(int? priceCents, bool? countDuplexAsTwoPages)
+    {
+        try
+        {
+            if (!ModelState.IsValid || priceCents is null || countDuplexAsTwoPages is null)
+            {
+                throw new ArgumentException("Enter a print price and a double-sided billing choice.");
+            }
+            store.SetPrintPrice(priceCents.Value, countDuplexAsTwoPages.Value);
+            TempData["Message"] = "Print pricing saved. New jobs use these settings.";
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+        return RedirectToPage();
+    }
+
+    private static string IdentityDescription(Clm.Rr.Core.AppIdentity?[] identities)
+    {
+        if (identities.Any(identity => identity is null))
+        {
+            return "Not available on every workstation";
+        }
+
+        if (identities.Distinct().Count() != 1)
+        {
+            return "Differs between workstations";
+        }
+
+        return identities[0]?.Kind == "publisher" ? "Publisher" : "File fingerprint";
+    }
+
+    public IActionResult OnPostAppBlocklist(string[]? paths)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                throw new ArgumentException("The selected apps are invalid.");
+            }
+
+            store.SetAppBlocklist(paths);
+            TempData["Message"] = "Blocked-app choices saved. Workstations apply them only when lockdown is on.";
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
     }
 
     public IActionResult OnGetExport()
@@ -359,4 +446,7 @@ public sealed class SetupModel(DashboardStore store) : PageModel
         public string? Opens { get; set; }
         public string? Closes { get; set; }
     }
+
+    public sealed record AppOption(string Name, string Path, int WorkstationCount,
+        DateTimeOffset? LastReported, bool Selected, string Identity);
 }

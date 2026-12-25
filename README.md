@@ -9,6 +9,12 @@ Windows sign-in provider, and agent include experimental patron sign-in and
 session controls. **They have not been validated and must not be used to
 protect public computers or patron data.**
 
+Developed by the **Southern Maine Technology Initiative (SMTI)**.
+Lead developer: **Corie LeClair**. SMTI bridges the digital divide through
+cost-free devices, technology education, digital training, and internet
+support. The dashboard's **About** page includes
+[Donate to SMTI](https://www.zeffy.com/en-US/donation-form/donate-to-support-access-to-technology).
+
 The experimental patron screen starts after Windows sign-in to the existing
 local, non-administrator `LIBRARY GUEST` account. Depending on the dashboard
 setting, it accepts a username, a six-digit passcode, or both. Before
@@ -20,6 +26,11 @@ task-switching shortcuts are suppressed; they work normally during a session.
 These safeguards can be bypassed; they are not a Windows lockdown and must not
 be relied on to restrict desktop access. Windows security screens, including
 Ctrl+Alt+Delete, and staff sign-out remain available.
+Setup configures a local per-user policy intended to block Task Manager for
+`LIBRARY GUEST` by default, unless staff previously turned the CLM policy off.
+It refuses to overwrite an existing conflicting local guest policy. This policy
+has not been validated; a guest may be able to change it, and other policies
+may override it. It is not a security boundary.
 The agent grants the guest account limited process and token query access so
 the screen can verify that the connected pipe server runs as LocalSystem; it
 does not grant token duplication or impersonation rights.
@@ -27,7 +38,44 @@ does not grant token duplication or impersonation rights.
 Earlier installers could change the guest account's password. The current
 installer leaves it unchanged and does not remove any earlier Windows sign-in
 provider or managed credential.
-It does not delete or reset profiles, and it does not clean patron information.
+After a patron session, the agent attempts to delete the local `LIBRARY GUEST`
+Windows profile. The Windows account is preserved; Windows creates a new
+profile at its next sign-in. Cleanup is experimental and unvalidated.
+Files outside that profile, including shared folders, other drives, USB
+devices, network storage, backups, system logs, and online accounts, are not
+removed. This is not secure erasure.
+
+Before granting a patron session, the agent records a pending cleanup and
+temporarily disables the guest account. It signs out the guest and waits for
+Windows to unload the profile before deleting it. When installed with the
+Windows installer, a separate scheduled task retries cleanup if the agent is
+stopped; it does not interrupt a logged-in guest. The account is re-enabled
+only after cleanup succeeds. Failures are recorded in the agent log and block
+further CLM sign-ins until recovery.
+If cleanup remains pending, an administrator must inspect the log and resolve
+the cause; do not manually delete the cleanup state or re-enable the account
+before verifying the profile. Cleanup refuses nonstandard guest profile
+locations and names rather than risking deletion of another profile. The
+existing guest desktop and sign-in screen are bypassable, so these controls
+cannot guarantee cleanup of activity that occurs outside a CLM patron session.
+Workstations can report registered desktop apps and common shortcuts to the
+dashboard. Staff can select identities for an experimental AppLocker blocklist.
+The inventory is incomplete and excludes Store apps. Publisher rules cover
+matching signed executables; after an unsigned executable is updated, deselect
+and save it, then select and save its new fingerprint. Scripts, packaged apps, other executables and programs
+already running are not blocked by these selections. Neither the blocklist nor
+its recovery has been runtime-tested. Do not rely on it for public workstations.
+
+The blocklist is intended only for dedicated standalone workstations. AppLocker
+requires an allow-all executable rule for a blocklist, which applies to all
+Windows users and can weaken other AppLocker policies. CLM refuses detected
+domain, cloud, managed-device and existing AppLocker policy conflicts and tries
+to remove its own rules if a conflict appears later; detection is not a
+guarantee. An administrator must review and resolve policy conflicts. Turning
+on app blocking configures the Application Identity service to start
+automatically; Windows may not allow restoring its prior startup mode using
+`sc.exe`. Rules remain in effect if the agent stops. When the dashboard is
+unavailable, the agent retains its last saved blocklist.
 The normal Windows administrator sign-in is not intentionally disabled, but a
 fault in the new provider could disrupt Windows sign-in for all accounts.
 Administrator recovery and failure handling have not been validated.
@@ -128,11 +176,20 @@ from the library network and connect to `https://SERVER_IP:5443`. The server
 certificate authority must first be verified and trusted on each client as
 described below.
 
-Administrators add individual staff logins under **Setup > Staff accounts**.
-Staff can view reported patron sessions, request logoff, and manage print
-balances; Setup, Reports, staff accounts, and agent setup require admin access.
-Disabling a staff account or resetting its password invalidates its existing
-dashboard sessions. Staff can change their own passwords.
+Administrators add individual staff logins under **Staff accounts** and choose
+**Operator** or **Admin** access. Operators can view the overview and workstation
+maps, request logoff and session extensions, and manage print balances. They
+cannot access Settings, room editing, Reports, staff accounts, agent setup,
+workstation creation, or manual record controls. Admins have all dashboard
+controls. Existing staff accounts default to Operator; the built-in `admin`
+account retains full access.
+Operators use a compact workstation directory beneath the room map in
+**Overview**, with **Extend time** and **Log user off** controls. Their
+**Workstations** tab is hidden, and old workstation-page links redirect to
+Overview. Admins keep the separate Workstations page and existing controls.
+Changing a staff account's role, disabling it, or resetting its password
+invalidates its existing dashboard sessions on the next request. Staff can
+change their own passwords.
 
 Administrators add workstation names under **Workstations**, open and close
 manual records, and enter total pages on **Reports**. The dashboard calculates
@@ -140,13 +197,119 @@ the charge at $0.30 per page, or staff can type a charge directly. Clear the
 manual charge field and save it to return to the page-based calculation.
 The dashboard does not record or process payments.
 
+### Patron printing (experimental)
+
+**Settings > Printing** sets the price per billed page (default **30 cents**).
+Double-sided jobs default to **one billed page per sheet**; choose two to bill
+each printed side. For example, five document pages printed double-sided cost
+three page charges in one-per-sheet mode, or five in per-side mode.
+The **Print balances** page provides **Add credit** only; print deductions
+are handled by the agent.
+
+The overview's **Live print jobs** feed refreshes every five seconds and shows
+at most the 15 newest managed print jobs, starting when print credit is reserved.
+It includes time, workstation, document/billed page counts, duplex mode, cost,
+and reservation/submission/cancellation status. Older records without a
+timestamp show "Not recorded." Operators and admins can view the feed.
+Connection failures are shown explicitly while retaining the last received
+rows; without JavaScript, use Refresh. No document contents, filenames, patron
+names, screen images, or browsing activity are sent to this feed. The agent
+temporarily handles document data locally to print it; CLM does not provide
+screen or browsing-activity monitoring.
+
+On each standalone Windows workstation, open the elevated agent controls with
+**Ctrl+Shift+L** and use **Printing** to name the local CLM capture queue and
+select an installed destination printer. The destination must use a Standard
+TCP/IP port with a fixed IP address. Enable the Windows **Microsoft XPS
+Document Writer** optional feature first. Setup installs the CLM native port
+monitor, selects legacy XPS output, denies `LIBRARY GUEST` access to other
+installed printer queues, and adds a guest-specific outbound firewall block
+for the destination IP. Existing conflicting policies or queue names stop setup.
+These changes require Windows administrator approval; do not apply them to a
+managed or shared-purpose computer without reviewing its policies.
+
+Patrons select the named CLM queue from their application. The local agent
+shows the document, destination, **Current Balance**, and **Balance after current
+print**. Print is disabled when the entire job is unaffordable. Initially,
+use one copy and one page per sheet; additional copies must be separate jobs.
+Only legacy XPS capture is supported; unsupported or mixed-layout jobs are
+rejected rather than estimated.
+
+Funds are reserved before dispatch, preventing concurrent jobs from spending
+the same credit. The balance is deducted once Windows confirms print
+submission. **This is spooler confirmation, not proof that paper came out.**
+An uncertain submission is not automatically retried. In the agent's admin
+Printing tab, staff must inspect the destination queue before confirming
+the print or releasing its hold. Confirmed submissions awaiting a dashboard
+response are reconciled automatically. Captured document files are removed
+after dispatch/cancellation or before the next guest session.
+
+All non-deleted patron balances reset to the configured starting credit at
+the day's closing time, using special hours when present and the dashboard
+server's local time zone. A background worker checks closing independently of
+page visits and persists the reset date to avoid duplicate resets. Closed days
+have no closing event. Once initialized, it catches up after server downtime;
+the first upgrade does not apply a retroactive reset from a previous day.
+Late reconciliation of an older print reservation does not consume the newly
+reset credit.
+
+Print capture, printer permissions, firewall enforcement, duplex output, and
+physical printer behavior **have not been runtime-tested**. These are not a
+security boundary: printers added later, per-user connections, other network
+destinations, printer web interfaces, and existing policy conflicts require
+administrator/network controls. Do not deploy this to public workstations
+without validating the complete Windows/printer configuration.
+
+To build the capture component, use Visual Studio 2022 C++ Build Tools with
+the Windows SDK to build
+`src\Clm.Rr.PrintCapture\Clm.Rr.PrintCapture.vcxproj` for Release/x64 before
+building or publishing the tray. Its DLL is embedded in the tray executable.
+In a Visual Studio Developer PowerShell, run:
+
+```powershell
+msbuild src\Clm.Rr.PrintCapture\Clm.Rr.PrintCapture.vcxproj /p:Configuration=Release /p:Platform=x64
+```
+
+Administrators can create rooms and draw their layouts under **Settings >
+Rooms & maps**. Choose a drawing tool and click or drag on the grid, then save
+the map. Place workstations when adding them under **Workstations**, or move
+them later in the room editor. Coordinates are optional and use one-based
+column and row numbers; workstations can be placed on open space, generic
+furniture, tables, round tables, or service desks. The drawing palette also
+includes chairs, benches, bookshelves, plants, windows, and stairs. These are
+visual map details, not physical device inventory.
+Furniture uses local vector illustrations with wood grain, upholstery,
+individual books, leafy plants, glass panes, and subtle shadows. The same
+illustrations appear in the editor, overview, and placement maps.
+Move or remove a room's workstations before deleting the room.
+
+Use **Text block** and click the editor map to position an area name or notes.
+Under **Area text blocks**, choose a saved block to edit it, or add a new one;
+set its width and height in grid cells and save it. Changes preview on the
+editor map. Blocks support up to 160 characters, must stay within the room,
+and cannot overlap other text blocks. They appear on overview and placement
+maps without blocking computer controls. Save drawing changes before saving
+or removing a text block; the map and text-block forms save separately.
+Existing room maps keep their layouts and do not require migration.
+
+The overview lists every workstation and shows a selected room map. Green
+means the agent recently checked in with no patron session reported, dark blue
+means a connected agent reported a patron session, and red means disconnected.
+These statuses are not a live Windows inventory. Logoff is a request that
+requires the workstation to receive it, not an immediate guarantee.
+Operators and admins can click a computer on the overview map to open
+**Extend time** and **Log user off** controls. Extend time asks for a positive
+number of extra minutes; unavailable or already-pending actions are disabled.
+Close the popup with **Close**, Escape, or a click outside it. Room editing and
+workstation-placement maps keep their existing behavior.
+
 Reports can be filtered by inclusive dates and workstation. They count
 sessions active at any time during those dates, including sessions that began
 earlier. Open sessions are counted only through the current time. Dates and
 times use the server's local time zone. Printing totals include the full
 amount for each matching session, not just pages printed during the period.
 
-Use **Setup & Settings** to save weekly open hours and date-specific special
+Use **Settings > Library hours** to save weekly open hours and date-specific special
 hours. Special hours replace the regular schedule for that date. Hours must
 begin and end on the same day. The experimental sign-in path checks these
 hours before starting a new session.
@@ -157,7 +320,7 @@ pending reservations are cancelled, but active sessions are not ended.
 Administrator and staff passwords are unaffected. Backups made before the
 upgrade still contain the old password hashes and should be kept private.
 
-Add patron usernames and six-digit passcodes in **Setup** individually or
+Add patron usernames and six-digit passcodes in **Settings > Patron access** individually or
 import a UTF-8 CSV with the header `Username,Passcode` or
 `Username,Password`, up to 200 rows and 32 KB at a time. Keep leading zeros
 in passcodes. Existing usernames are skipped unless the import option to
@@ -167,15 +330,15 @@ names that start with `=`, `+`, `-`, or `@` receive a leading apostrophe to
 protect spreadsheet users. Keep CSV files containing passcodes private.
 
 Administrators can search, rename, disable, and delete patron accounts in
-Setup. Deleted accounts retain their history and reserve the username; an
+Settings. Deleted accounts retain their history and reserve the username; an
 active session must end before its account can be deleted. Staff can search
 for an account under **Print balances** to add credit or record print charges;
 charges cannot make the balance negative. New accounts receive the configured
-starting print credit. Set the patron sign-in mode in **Setup** to require
+starting print credit. Set the patron sign-in mode in **Settings > Patron access** to require
 both username and passcode, username only, or passcode only. Username-only and
 six-digit passcode-only sign-in are weaker than requiring both. Before choosing
 passcode-only, assign every non-deleted account, including disabled accounts,
-a unique passcode. Setup marks missing and duplicate passcodes. Users cannot
+a unique passcode. Settings marks missing and duplicate passcodes. Users cannot
 sign in with an unassigned passcode in a mode that requires one. Changing modes
 cancels pending reservations but does not end active sessions.
 
@@ -186,7 +349,7 @@ both; the dashboard enforces the selected mode. Back up
 mixing up the key prevents the dashboard from starting. Keep the key and
 backups private.
 
-Setup includes dashboard color choices and notification recipients and event
+**Settings > Appearance** includes dashboard color choices and notification recipients and event
 preferences. These notification settings are saved only; email delivery is
 not implemented and no alerts are sent.
 
@@ -249,7 +412,8 @@ The installer copies the agent under Program Files and creates an automatic
 LocalSystem service. On updates, setup fills in the saved HTTPS URL and
 workstation ID. Leave the key blank to keep the existing key, or enter a new
 one to replace it. Setup replaces the agent executable and starts the service. It
-does not erase the staff password, diagnostic logs, or Windows profiles. Incomplete or
+does not directly erase the staff password, diagnostic logs, or Windows profiles;
+pending guest cleanup can resume when the service starts. Incomplete or
 unexpected installations are not overwritten. If setup fails, check the
 reported error and the service before retrying.
 
@@ -257,7 +421,8 @@ The installer also sets up staff tray controls if they are not already
 installed. On updates, it stops the installed CLM agent, tray, and patron
 executables before replacing them. After a successful update it removes leftover
 CLM setup temporary files and backups from the installation folder, while keeping
-configuration, passwords, logs, and Windows profiles. It does not remove an
+configuration, passwords, logs, and Windows profiles except for pending guest
+profile cleanup. It does not remove an
 earlier Windows sign-in provider. You will be asked to create a local staff
 username and password only if staff controls are not installed. The tray icon
 appears after the next Windows sign-in, or you can open
@@ -266,7 +431,7 @@ appears after the next Windows sign-in, or you can open
 Setup configures the patron screen to run when `LIBRARY GUEST` signs in. It
 does not change the guest password or remove a Windows sign-in provider or
 managed password installed by an earlier version. The screen and session flow
-are unvalidated, and desktop lockdown is not implemented.
+and cleanup flow are unvalidated, and desktop lockdown is not implemented.
 
 Use the Services console or `Get-Service CLMRRAgent` to inspect its status.
 Do not install the service on a public workstation as a security control.
@@ -287,13 +452,23 @@ folder and registers it to start for users at sign-in. After signing in again,
 open **Agent controls** from the tray icon. Windows requests administrator
 approval and then the app asks for the local staff username and password.
 Older staff-password-only installations use `admin` as the username.
+During an active `LIBRARY GUEST` session, Ctrl+Shift+L opens the same controls
+while the tray app is running. It still requires Windows administrator approval
+and the staff login. The shortcut has not been validated on the sign-in screen.
+The lockdown buttons request the app blocklist and Task Manager policy on or
+off. The running agent applies the request and reports status in staff controls.
+The app blocklist defaults off until staff requests it. Turning off a
+CLM-managed Task Manager block writes an explicit allow setting; this may
+override less-specific policies. Sign out and back in for Task Manager policy
+changes. These controls do not secure the sign-in screen or provide a full
+Windows lockdown.
 
 The Windows administrator permission is the security boundary, not the tray
 password. Stopping the service is temporary: it starts again after a Windows
 restart. Closing the tray does not stop the service. Changes to a running
 agent's connection restart the service; a stopped agent stays stopped.
 The installer only installs a certificate authority when explicitly requested
-and confirmed; it does not clean profiles. The Windows sign-in tile does
+and confirmed. The Windows sign-in tile does
 not accept the staff tray password; use a Windows
 administrator account and the tray controls for setup.
 

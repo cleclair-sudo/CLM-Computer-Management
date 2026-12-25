@@ -2,8 +2,8 @@
 @model WorkstationsModel
 @{
     ViewData["Title"] = "Workstations";
-    var openIds = Model.Data.Sessions.Where(item => item.EndedAt is null)
-        .Select(item => item.WorkstationId).ToHashSet();
+    var openRecords = Model.Data.Sessions.Where(item => item.EndedAt is null)
+        .ToDictionary(item => item.WorkstationId);
 }
 <div class="page-heading">
     <div>
@@ -28,11 +28,49 @@
 {
     <section class="card">
         <h2>Add a workstation</h2>
-        <form method="post" asp-page-handler="Add" class="inline-form">
-            <div class="field-grow">
-                <label for="name">Workstation name</label>
-                <input id="name" name="name" maxlength="80" placeholder="e.g. Public PC 01" required />
+        <form method="post" asp-page-handler="Add" data-map-placement>
+            <div class="inline-form">
+                <div class="field-grow">
+                    <label for="name">Workstation name</label>
+                    <input id="name" name="name" maxlength="80" placeholder="e.g. Public PC 01" required />
+                </div>
             </div>
+            <div class="inline-form">
+                <div class="field-grow">
+                    <label for="new-room">Room (optional)</label>
+                    <select id="new-room" name="roomId" data-map-room-select>
+                        <option value="">No room</option>
+                        @foreach (var room in (Model.Data.Rooms ?? []).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+                        {
+                            <option value="@room.Id">@room.Name</option>
+                        }
+                    </select>
+                </div>
+                <div>
+                    <label for="new-column">Column (optional)</label>
+                    <input id="new-column" name="column" type="number" min="1" max="@RoomMapRules.Columns" data-map-column />
+                </div>
+                <div>
+                    <label for="new-row">Row (optional)</label>
+                    <input id="new-row" name="row" type="number" min="1" max="@RoomMapRules.Rows" data-map-row />
+                </div>
+            </div>
+            @if ((Model.Data.Rooms ?? []).Length == 0)
+            {
+                <p class="hint">Create a room under <a asp-page="/Rooms">Settings &gt; Rooms &amp; maps</a> to place workstations.</p>
+            }
+            else
+            {
+                <p class="hint" data-placement-message role="status">Choose a room and click an open map cell, or enter its coordinates. Leave both coordinates blank to place it later.</p>
+                @foreach (var room in (Model.Data.Rooms ?? []).OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+                {
+                    <details class="placement-preview" data-placement-room="@room.Id">
+                        <summary>@room.Name map</summary>
+                        <partial name="_RoomMap" model='new RoomMapView(room, Model.Markers, "place")' />
+                    </details>
+                }
+                <noscript><p class="hint">Use the column and row fields to choose a position without JavaScript.</p></noscript>
+            }
             <button class="button button-primary" type="submit">Add workstation</button>
         </form>
     </section>
@@ -78,7 +116,7 @@
                             <td><span class="badge">@(Model.IsOnline(workstation.Id) ? "Online" : "Not connected")</span></td>
                             @if (User.IsInRole("Admin"))
                             {
-                                <td>@(openIds.Contains(workstation.Id) ? "Open" : "None")</td>
+                                <td>@(openRecords.ContainsKey(workstation.Id) ? "Open" : "None")</td>
                             }
                             <td>
                                 @if (patron is null)
@@ -115,7 +153,14 @@
                             @if (User.IsInRole("Admin"))
                             {
                                 <td>
-                                    @if (!openIds.Contains(workstation.Id))
+                                    @if (openRecords.TryGetValue(workstation.Id, out var manualRecord))
+                                    {
+                                        <form method="post" asp-page-handler="Close">
+                                            <input type="hidden" name="sessionId" value="@manualRecord.Id" />
+                                            <button class="button button-small" type="submit">Close manual record</button>
+                                        </form>
+                                    }
+                                    else
                                     {
                                         <form method="post" asp-page-handler="Start">
                                             <input type="hidden" name="workstationId" value="@workstation.Id" />
