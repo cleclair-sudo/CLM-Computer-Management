@@ -19,17 +19,14 @@ internal static class GuestTaskManagerPolicy
     private const string MarkerPath = @"Software\Policies\CLM-RR\TaskManager";
     private const string PolicyValue = "DisableTaskMgr";
     private const string MarkerValue = "Enabled";
-    private static readonly Guid RegistryExtension = new("35378EAC-683F-11D2-A89A-00C04FBBCFA2");
-    private static readonly Guid ApplicationId = new("5DA41128-30DD-4DA6-8427-D747573B5C22");
-
     public static TaskManagerPolicyState Read()
     {
-        return WithPolicy(root => GetState(root));
+        return GuestUserPolicy.WithPolicy(root => GetState(root));
     }
 
     public static void EnsureDefault()
     {
-        WithPolicy(root =>
+        GuestUserPolicy.WithPolicy(root =>
         {
             var state = GetState(root);
             if (state == TaskManagerPolicyState.Conflict)
@@ -50,7 +47,7 @@ internal static class GuestTaskManagerPolicy
 
     public static void SetEnabled(bool enabled)
     {
-        WithPolicy(root =>
+        GuestUserPolicy.WithPolicy(root =>
         {
             var state = GetState(root);
             if (state == TaskManagerPolicyState.Conflict)
@@ -112,8 +109,14 @@ internal static class GuestTaskManagerPolicy
                 "The guest Task Manager policy could not be updated and may have been partially changed.", ex);
         }
     }
+}
 
-    private static T WithPolicy<T>(Func<RegistryKey, T> action)
+internal static class GuestUserPolicy
+{
+    private static readonly Guid RegistryExtension = new("35378EAC-683F-11D2-A89A-00C04FBBCFA2");
+    private static readonly Guid ApplicationId = new("5DA41128-30DD-4DA6-8427-D747573B5C22");
+
+    public static T WithPolicy<T>(Func<RegistryKey, T> action)
     {
         using var policyLock = new Mutex(false, @"Global\CLMRRTaskManagerPolicy");
         var acquired = false;
@@ -127,12 +130,12 @@ internal static class GuestTaskManagerPolicy
             {
                 acquired = true;
                 throw new InvalidOperationException(
-                    "A previous Task Manager policy operation did not finish. Check the guest policy before continuing.", ex);
+                    "A previous guest policy operation did not finish. Check the guest policy before continuing.", ex);
             }
 
             if (!acquired)
             {
-                throw new InvalidOperationException("Another Task Manager policy operation is running.");
+                throw new InvalidOperationException("Another guest policy operation is running.");
             }
 
             var guest = GuestAccount.Find();
@@ -152,7 +155,7 @@ internal static class GuestTaskManagerPolicy
                     if (hr < 0)
                     {
                         throw new InvalidOperationException(
-                            "Windows could not save the Task Manager policy. The policy may have been partially changed.",
+                            "Windows could not save the guest policy. The policy may have been partially changed.",
                             Marshal.GetExceptionForHR(hr));
                     }
                 }

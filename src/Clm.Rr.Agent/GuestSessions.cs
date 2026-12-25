@@ -36,19 +36,6 @@ internal static class GuestSessions
         }
     }
 
-    public static void LogOff(int sessionId)
-    {
-        if (!Find().Contains(sessionId))
-        {
-            return;
-        }
-
-        if (!WTSLogoffSession(IntPtr.Zero, sessionId, false))
-        {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not sign out the guest session.");
-        }
-    }
-
     private static string Query(int sessionId, int type)
     {
         if (!WTSQuerySessionInformation(IntPtr.Zero, sessionId, type, out var buffer, out _))
@@ -85,12 +72,6 @@ internal static class GuestSessions
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool WTSQuerySessionInformation(IntPtr server, int sessionId, int infoClass,
         out IntPtr buffer, out int bytes);
-
-    [DllImport("wtsapi32.dll", SetLastError = true)]
-    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool WTSLogoffSession(IntPtr server, int sessionId,
-        [MarshalAs(UnmanagedType.Bool)] bool wait);
 
     [DllImport("wtsapi32.dll")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

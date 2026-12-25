@@ -9,9 +9,22 @@ namespace Clm.Rr.Agent;
 
 internal static class SameProfileReset
 {
-    public static void Run(int session, SecurityIdentifier guest, string expectedProfile, string[] directories)
+    public static void Run(int session, SecurityIdentifier guest, string expectedProfile, string[] directories,
+        PatronBrowserSettings browsers, PatronAppBaselineSettings baseline)
     {
         PatronCleanup.Validate(directories);
+        RunAsGuest(session, guest, expectedProfile, profile =>
+            PrototypeReset.RunForSession(guest.Value, session, directories, browsers.Chrome, browsers.Edge,
+                baseline.Firefox, baseline.ReaderRecent is not null, baseline.LibreOfficeRecent is not null));
+    }
+
+    public static void ClearFirefoxPasswords(int session, SecurityIdentifier guest)
+    {
+        RunAsGuest(session, guest, null, profile => PrototypeReset.ClearFirefoxPasswords(profile, session));
+    }
+
+    private static void RunAsGuest(int session, SecurityIdentifier guest, string? expectedProfile, Action<string> action)
+    {
         if (!GuestSessions.Find().SequenceEqual([session]))
         {
             throw new InvalidOperationException("The guest session changed before cleanup.");
@@ -34,12 +47,13 @@ internal static class SameProfileReset
             WindowsIdentity.RunImpersonated(token, () =>
             {
                 var profile = GuestProfile.GetPath(guest.Value);
-                if (!string.Equals(profile, expectedProfile, StringComparison.OrdinalIgnoreCase))
+                if (expectedProfile is not null
+                    && !string.Equals(profile, expectedProfile, StringComparison.OrdinalIgnoreCase))
                 {
                     throw new InvalidOperationException("The guest profile changed before cleanup.");
                 }
 
-                PrototypeReset.RunForSession(guest.Value, session, directories);
+                action(profile);
             });
         }
 

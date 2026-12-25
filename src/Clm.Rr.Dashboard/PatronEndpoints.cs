@@ -79,7 +79,27 @@ internal static class PatronEndpoints
         }
         routes.MapGet("/settings", (DashboardStore store) =>
             Results.Ok(new PatronSignInSettings(store.GetPatronSignInMode())));
-        routes.MapGet("/cleanup", (DashboardStore store) => Results.Ok(store.GetPatronCleanup()));
+        routes.MapGet("/cleanup", (HttpContext context, DashboardStore store) =>
+        {
+            var settings = store.GetPatronCleanup();
+            if ((settings.Browsers?.Chrome == true || settings.Browsers?.Edge == true)
+                && context.Request.Query["browserPolicies"] != "1")
+            {
+                return Results.Conflict(new { message = "Update this workstation agent before using preserved browser profiles." });
+            }
+
+            if (settings.AppBaseline?.Configured == true && context.Request.Query["appBaselines"] != "1")
+            {
+                return Results.Conflict(new { message = "Update this workstation agent before using application baselines." });
+            }
+
+            if (settings.AppBaseline?.Firefox == true && context.Request.Query["firefoxPasswordCleanup"] != "1")
+            {
+                return Results.Conflict(new { message = "Update this workstation agent before using Firefox cleanup." });
+            }
+
+            return Results.Ok(settings);
+        });
         routes.MapGet("/blocklist", (DashboardStore store) =>
         {
             try

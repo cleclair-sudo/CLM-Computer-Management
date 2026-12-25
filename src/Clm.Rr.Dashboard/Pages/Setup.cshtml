@@ -38,6 +38,53 @@
 <div id="settings-cleanup" data-section-panel>
 <section class="card">
     <h2>Patron cleanup</h2>
+    <h3>Private browsers</h3>
+    <p>Preserve browser profiles, force private browsing, and request clearing browsing data when browsers close normally.
+        This includes saved browser passwords and autofill. Browser sign-in and sync are disabled.
+        Edge's first-run screen and both default-browser prompts are suppressed; other prompts may still appear.
+        Older data or data left after a crash may remain. Office sign-in is not changed.</p>
+    <form method="post" asp-page-handler="PatronBrowsers" class="stack">
+        <label><input type="checkbox" name="chrome" value="true" checked="@Model.BrowserSettings.Chrome"> Chrome</label>
+        <label><input type="checkbox" name="edge" value="true" checked="@Model.BrowserSettings.Edge"> Edge</label>
+        <button class="button button-primary" type="submit">Save browser settings</button>
+    </form>
+    <p>Turning on a browser removes its default profile directory from the cleanup list. Review any
+        custom browser paths first. Turning it off removes its privacy policies but does not restore
+        that directory; browsing data may remain until staff change the cleanup settings.</p>
+    <h3>Application baselines</h3>
+    <p>These are selected settings, not complete profile snapshots. They are reapplied after cleanup
+        and before the next session. Recent-file limits can hide entries without deleting history. Office sign-in is not
+        changed, but may expire. Update the dashboard and every workstation agent before saving.</p>
+    <form method="post" asp-page-handler="AppBaseline" class="stack">
+        <label><input type="checkbox" name="firefox" value="true" checked="@Model.AppBaseline.Firefox"> Firefox: private browsing, suppress first-run page and default-browser prompt</label>
+        <p>Firefox data requested to clear on normal exit:</p>
+        <label><input type="checkbox" name="firefoxHistory" value="true" checked="@Model.AppBaseline.FirefoxHistory"> Browsing and download history</label>
+        <label><input type="checkbox" name="firefoxCookies" value="true" checked="@Model.AppBaseline.FirefoxCookies"> Cookies and active logins</label>
+        <label><input type="checkbox" name="firefoxCache" value="true" checked="@Model.AppBaseline.FirefoxCache"> Cache</label>
+        <label><input type="checkbox" name="firefoxFormData" value="true" checked="@Model.AppBaseline.FirefoxFormData"> Form history</label>
+        <p>Firefox private mode requires version 130 or ESR 128.3 or later. In versions before 136
+            (ESR 140), clearing history also clears form history. Enabling this permanently removes
+            existing Firefox password files in supported guest profiles before and after each session.
+            Firefox password saving, browser sign-in and sync are disabled. Custom profile locations,
+            password-manager extensions, cloud copies and backups need separate review. Clearing other
+            data on exit is not guaranteed after a crash. Firefox must be closed before a session starts.</p>
+        <label><input type="checkbox" name="officeSkipStart" value="true" checked="@Model.AppBaseline.OfficeSkipStart"> Microsoft Office: skip the start screen in all Office apps</label>
+        <p>Recent-file limits depend on the app version and do not erase existing entries. Leave blank
+            to leave the app unmanaged; 0 requests an empty list. Reader's setting can be changed by
+            patrons during a session and is restored during cleanup.</p>
+        <label for="word-recent">Word (0–50)</label>
+        <input id="word-recent" name="wordRecent" type="number" min="0" max="50" value="@Model.AppBaseline.WordRecent" />
+        <label for="excel-recent">Excel (0–50)</label>
+        <input id="excel-recent" name="excelRecent" type="number" min="0" max="50" value="@Model.AppBaseline.ExcelRecent" />
+        <label for="powerpoint-recent">PowerPoint (0–50)</label>
+        <input id="powerpoint-recent" name="powerPointRecent" type="number" min="0" max="50" value="@Model.AppBaseline.PowerPointRecent" />
+        <label for="reader-recent">Adobe Acrobat Reader DC (0–100)</label>
+        <input id="reader-recent" name="readerRecent" type="number" min="0" max="100" value="@Model.AppBaseline.ReaderRecent" />
+        <label for="libreoffice-recent">LibreOffice (0–100)</label>
+        <input id="libreoffice-recent" name="libreOfficeRecent" type="number" min="0" max="100" value="@Model.AppBaseline.LibreOfficeRecent" />
+        <button class="button button-primary" type="submit">Save application baselines</button>
+    </form>
+    <h3>Cleanup directories</h3>
     <p>Enter one directory per line, relative to the guest Windows profile. For example:
         <code>AppData\Local\ExampleApp\Cache</code>. All contents of each directory are deleted,
         including library files and settings. Changes apply to new sessions on updated agents.</p>
@@ -45,6 +92,7 @@
         Experimental and untested. Only paths inside the guest profile are supported; links and redirected
         folders stop cleanup. Other applications, cloud accounts, clipboard history and files outside the
         listed directories may retain patron data. Choosing an Office identity folder can remove sign-in.
+        Deletions in synced folders can also remove online files and files on other devices.
     </div>
     <form method="post" asp-page-handler="PatronCleanup" class="stack">
         <label for="cleanup-directories">Directories to empty</label>

@@ -10,4 +10,5 @@ public sealed record PatronRequest(Guid RequestId, string Action, string? Userna
     Guid? PrintJobId = null, int? PrintPriceCents = null, bool? CountDuplexAsTwoPages = null);
 
 public sealed record PatronResponse(string State, string? Message, DateTimeOffset? ExpiresAt,
-    double? RemainingSeconds = null, string? SignInMode = null, PendingPrint? Print = null);
+    double? RemainingSeconds = null, string? SignInMode = null, PendingPrint? Print = null,
+    PatronAppBaselineSettings? AppBaseline = null);

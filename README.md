@@ -62,18 +62,23 @@ dashboard directory settings, Office, browser data, and important limitations.
 
 Before granting a patron session, the agent records the selected cleanup
 directories and temporarily disables the guest account. Cleanup runs under
-the guest identity before Windows sign-out. A scheduled task can finish
-recovery after successful cleanup. Failures or an early sign-out leave the
-guest disabled and require administrator review. Existing pending
-profile-deletion resets must be resolved before upgrading.
+the guest identity while Windows remains signed in. After a successful reset,
+the patron screen returns to sign-in without signing out of Windows. A
+scheduled task can finish recovery after a successful cleanup if Windows
+signs out unexpectedly. Cleanup failures leave Windows signed in, block the
+next CLM sign-in and show an error while the agent retries. The screen can be
+bypassed and cannot guarantee privacy. An early Windows sign-out leaves the
+guest disabled and requires administrator review. The installer offers an
+optional destructive guest-profile reset when cleanup is pending; this deletes
+local files and sign-ins, and synced deletions can affect cloud files.
 The patron screen displays **Getting the computer ready** with a loading bar
-on a black background before sign-out. The Windows library sign-in tile shows
+on a black background during cleanup. The Windows library sign-in tile shows
 a library icon and asks patrons to notify staff if the reset takes more than
 45 seconds. It remains unavailable while cleanup is
-pending. Cleanup retries every two seconds while the agent runs; the tile
+pending. Recovery checks every two seconds while the agent runs, with a
+30-second delay after a cleanup error; the tile
 checks readiness every second. Once local cleanup and dashboard recovery
-succeed, Windows automatically signs into LIBRARY GUEST and its scheduled task
-opens the patron screen. There is no fixed reset duration.
+succeed, the patron sign-in screen returns. There is no fixed reset duration.
 Failures leave guest access blocked and are logged, not treated as a successful
 reset. This automatic Windows sign-in flow has not been runtime-validated.
 On Windows Pro, Windows controls the sign-out and sign-in screens; its own
@@ -453,9 +458,10 @@ administrator recovery checkbox before installing.
 The installer copies the agent under Program Files and creates an automatic
 LocalSystem service. On updates, setup fills in the saved HTTPS URL and
 workstation ID. Leave the key blank to keep the existing key, or enter a new
-one to replace it. Setup replaces the agent executable and starts the service. It
-does not directly erase the staff password, diagnostic logs, or Windows profiles;
-pending guest cleanup can resume when the service starts. Incomplete or
+one to replace it. Setup replaces the agent executable and starts the service.
+It preserves the staff password and diagnostic logs. A pending guest cleanup
+can resume when the service starts; setup only resets the guest profile if an
+administrator confirms the destructive reset prompt. Incomplete or
 unexpected installations are not overwritten. If setup fails, check the
 reported error and the service before retrying.
 
@@ -468,9 +474,14 @@ XML error.
 
 The installer also sets up staff tray controls if they are not already
 installed. On updates, it stops the installed CLM agent, tray, and patron
-executables before replacing them. After a successful update it removes leftover
+executables before replacing them and temporarily pauses the CLM cleanup task.
+Pending cleanup state is preserved unless an administrator confirms a profile
+reset, and may still block guest sign-in after the update. If an update fails
+while cleanup is pending, the agent service may be
+stopped and its cleanup task may remain disabled for administrator review.
+After a successful update it removes leftover
 CLM setup temporary files and backups from the installation folder, while keeping
-configuration, passwords, logs, and Windows profiles. It does not remove an
+configuration, passwords, and logs. It does not remove an
 earlier Windows sign-in provider. Staff controls use dashboard Admin credentials
 instead of a separate local staff password. The tray icon
 appears after the next Windows sign-in, or you can open

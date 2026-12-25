@@ -12,7 +12,7 @@ internal static class AgentInstaller
 {
     private const string ServiceName = "CLMRRAgent";
 
-    public static bool Install(AgentConfig config)
+    public static bool Install(AgentConfig config, bool pendingCleanup, bool deferServiceStart)
     {
         var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CLM-RR Agent");
         var data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CLM-RR-Agent");
@@ -34,7 +34,7 @@ internal static class AgentInstaller
 
         if (exists)
         {
-            Reconfigure(config, folder, data, executable);
+            Reconfigure(config, folder, data, executable, pendingCleanup, deferServiceStart);
             return true;
         }
 
@@ -70,7 +70,8 @@ internal static class AgentInstaller
         return false;
     }
 
-    private static void Reconfigure(AgentConfig config, string folder, string data, string executable)
+    private static void Reconfigure(AgentConfig config, string folder, string data, string executable,
+        bool pendingCleanup, bool deferServiceStart)
     {
         if (!Directory.Exists(folder) || !Directory.Exists(data) || !File.Exists(executable)
             || !File.Exists(Path.Combine(data, "agent.dat")))
@@ -104,7 +105,8 @@ internal static class AgentInstaller
         ConfigureRecovery();
         using var service = new ServiceController(ServiceName);
         service.Refresh();
-        var wasRunning = service.Status == ServiceControllerStatus.Running;
+        var wasRunning = service.Status is ServiceControllerStatus.Running
+            or ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
         if (!wasRunning && service.Status != ServiceControllerStatus.Stopped)
         {
             throw new InvalidOperationException("Wait for the agent service to finish changing state, then retry.");
@@ -125,16 +127,17 @@ internal static class AgentInstaller
 
             if (wasRunning)
             {
-                service.Stop();
-                service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                StopServiceForUpdate(service, executable);
             }
 
             StopInstalledProcesses(executable);
+            StopInstalledProcesses(Path.Combine(folder, "Clm.Rr.Agent.Tray.exe"));
+            StopInstalledProcesses(Path.Combine(folder, "Clm.Rr.Patron.exe"));
             File.Replace(temp, executable, backup);
             replaced = true;
             SecureExecutable(executable);
             AgentConfig.Save(config);
-            if (wasRunning)
+            if (wasRunning && !deferServiceStart)
             {
                 StartService(service);
             }
@@ -161,7 +164,8 @@ internal static class AgentInstaller
                 }
 
                 service.Refresh();
-                if (wasRunning && service.Status == ServiceControllerStatus.Stopped)
+                if (wasRunning && !pendingCleanup && !File.Exists(AgentConfig.CleanupStatePath)
+                    && service.Status == ServiceControllerStatus.Stopped)
                 {
                     StartService(service);
                 }
@@ -195,6 +199,49 @@ internal static class AgentInstaller
         service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
     }
 
+    private static void StopServiceForUpdate(ServiceController service, string executable)
+    {
+        service.Refresh();
+        if (service.Status == ServiceControllerStatus.StartPending)
+        {
+            try
+            {
+                service.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(30));
+            }
+            catch (System.ServiceProcess.TimeoutException)
+            {
+                StopInstalledProcesses(executable);
+                service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+                return;
+            }
+        }
+
+        service.Refresh();
+        if (service.Status == ServiceControllerStatus.Stopped)
+        {
+            return;
+        }
+
+        if (service.Status == ServiceControllerStatus.Running)
+        {
+            service.Stop();
+        }
+        else if (service.Status != ServiceControllerStatus.StopPending)
+        {
+            throw new InvalidOperationException("The CLM service is in an unexpected state.");
+        }
+
+        try
+        {
+            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+        }
+        catch (System.ServiceProcess.TimeoutException)
+        {
+            StopInstalledProcesses(executable);
+            service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromSeconds(30));
+        }
+    }
+
     public static void EnsureServiceRunning()
     {
         using var service = new ServiceController(ServiceName);
@@ -210,6 +257,51 @@ internal static class AgentInstaller
         }
 
         StartService(service);
+    }
+
+    public static void RecoverGuestProfile()
+    {
+        using var service = new ServiceController(ServiceName);
+        service.Refresh();
+        if (service.Status != ServiceControllerStatus.Stopped)
+        {
+            throw new InvalidOperationException("The CLM service must be stopped before guest profile recovery.");
+        }
+
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CLM-RR Agent");
+        var executable = Path.Combine(folder, "Clm.Rr.Agent.exe");
+        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0
+            || (File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
+        {
+            throw new InvalidOperationException("The installed agent cannot be a symbolic link.");
+        }
+
+        var start = new ProcessStartInfo(executable)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        start.ArgumentList.Add("recover-guest-profile");
+        start.ArgumentList.Add("--confirm");
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Could not start guest profile recovery.");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(600000))
+        {
+            process.Kill();
+            process.WaitForExit();
+            throw new InvalidOperationException("Guest profile recovery timed out. Its state may require administrator review.");
+        }
+
+        var standardOutput = output.GetAwaiter().GetResult();
+        var standardError = error.GetAwaiter().GetResult();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Guest profile recovery failed: {standardError.Trim()} {standardOutput.Trim()}".Trim());
+        }
     }
 
     internal static void SecureExecutable(string path)

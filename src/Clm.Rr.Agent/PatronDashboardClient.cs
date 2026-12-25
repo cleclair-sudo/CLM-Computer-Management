@@ -100,14 +100,29 @@ internal sealed class PatronDashboardClient : IDisposable
         return settings.SignInMode;
     }
 
-    public async Task<string[]> CleanupDirectoriesAsync(CancellationToken cancellationToken)
+    public async Task<PatronCleanupSettings> CleanupSettingsAsync(CancellationToken cancellationToken)
     {
-        using var response = await client.GetAsync(new Uri(endpoint, "cleanup"), cancellationToken);
+        using var response = await client.GetAsync(
+            new Uri(endpoint, "cleanup?browserPolicies=1&appBaselines=1&firefoxPasswordCleanup=1"), cancellationToken);
         response.EnsureSuccessStatusCode();
         var settings = await response.Content.ReadFromJsonAsync<PatronCleanupSettings>(cancellationToken)
             ?? throw new InvalidDataException("The dashboard returned empty cleanup settings.");
         PatronCleanup.Validate(settings.Directories);
-        return settings.Directories;
+        if (settings.Browsers is null)
+        {
+            throw new InvalidDataException("Update the dashboard before using this agent's browser settings.");
+        }
+        PatronCleanup.ValidateBrowserProfiles(settings.Directories, settings.Browsers);
+        if (settings.AppBaseline is null)
+        {
+            throw new InvalidDataException("Update the dashboard before using this agent's application baselines.");
+        }
+        PatronCleanup.ValidateAppBaseline(settings.Directories, settings.AppBaseline);
+        if (settings.AppBaseline.Firefox && settings.FirefoxPasswordCleanupVersion != 1)
+        {
+            throw new InvalidDataException("Update the dashboard before enabling Firefox password cleanup.");
+        }
+        return settings;
     }
 
     public Task<PatronSessionResult?> StartAsync(Guid id, CancellationToken cancellationToken)

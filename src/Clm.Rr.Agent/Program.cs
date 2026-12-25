@@ -1,6 +1,31 @@
 using Clm.Rr.Agent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using System.Security.Principal;
+
+if (args.Length == 2 && args[0].Equals("recover-guest-profile", StringComparison.OrdinalIgnoreCase)
+    && args[1] == "--confirm")
+{
+    try
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        if (!new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator))
+        {
+            throw new UnauthorizedAccessException("Guest profile recovery requires Windows administrator approval.");
+        }
+
+        GuestProfileCleanup.ResetPendingProfile();
+        Console.WriteLine("The guest profile was reset.");
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        or System.ComponentModel.Win32Exception or System.Security.SecurityException
+        or System.Text.Json.JsonException or ArgumentException)
+    {
+        Console.Error.WriteLine($"Guest profile recovery failed: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 
 if (args.Length == 1 && args[0].Equals("inspect-cleanup", StringComparison.OrdinalIgnoreCase))
 {
@@ -25,7 +50,7 @@ if (args.Length == 1 && args[0].Equals("cleanup", StringComparison.OrdinalIgnore
 {
     try
     {
-        GuestProfileCleanup.Complete(signOutGuests: false);
+        GuestProfileCleanup.Complete(recoverActiveGuest: false);
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
         or System.ComponentModel.Win32Exception or System.Security.SecurityException

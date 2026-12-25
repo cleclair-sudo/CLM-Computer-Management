@@ -53,6 +53,8 @@ internal sealed class PatronForm : Form
     private KeyboardGuard? keyboard;
     private string? signInMode;
     private bool staffControlsOpen;
+    private bool signOutRequested;
+    private PatronAppBaselineSettings? appBaseline;
 
     public PatronForm()
     {
@@ -113,6 +115,15 @@ internal sealed class PatronForm : Form
         };
         timer.Tick += async (_, _) =>
         {
+            if (signOutRequested && !busy)
+            {
+                signOutRequested = false;
+                if (showingDesktop && !ending)
+                {
+                    await BeginEndAsync();
+                }
+            }
+
             if (!showingDesktop && !staffControlsOpen)
             {
                 var screens = SystemInformation.VirtualScreen;
@@ -130,7 +141,7 @@ internal sealed class PatronForm : Form
             }
 
             UpdateRemaining();
-            if (++refreshSeconds >= 10 && !ending && !staffControlsOpen)
+            if (++refreshSeconds >= (ending ? 2 : 10) && !staffControlsOpen)
             {
                 refreshSeconds = 0;
                 await RefreshAsync();
@@ -222,15 +233,21 @@ internal sealed class PatronForm : Form
         }
 
         var answer = MessageBox.Show(this,
-            "End your session? The agent will close supported apps, delete selected guest files and browser data, then sign out of Windows. Other data may remain.",
+            "End your session? The agent will close supported apps and clean selected guest files and browser data without signing out of Windows. Other data may remain.",
             Text,
             MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer == DialogResult.Yes)
         {
-            ShowPreparingScreen();
-            Refresh();
-            await SendAsync(new PatronRequest(Guid.NewGuid(), "end", null, null), true);
+            await BeginEndAsync();
         }
+    }
+
+    private async Task BeginEndAsync()
+    {
+        CloseBrowserWindows();
+        ShowPreparingScreen();
+        Refresh();
+        await SendAsync(new PatronRequest(Guid.NewGuid(), "end", null, null), true);
     }
 
     private Task RefreshAsync()
@@ -240,7 +257,7 @@ internal sealed class PatronForm : Form
 
     private async Task SendAsync(PatronRequest request, bool changingSession)
     {
-        if (busy || ending)
+        if (busy || (ending && request.Action != "status"))
         {
             return;
         }
@@ -268,9 +285,17 @@ internal sealed class PatronForm : Form
         {
             if (request.Action == "end")
             {
-                ShowSessionControls();
-                end.Visible = true;
-                end.Enabled = !ex.RequestSent;
+                if (ex.RequestSent)
+                {
+                    ending = true;
+                    ShowPreparingScreen();
+                }
+                else
+                {
+                    ShowSessionControls();
+                    end.Visible = true;
+                    end.Enabled = true;
+                }
             }
 
             message.Text = changingSession && ex.RequestSent
@@ -292,6 +317,16 @@ internal sealed class PatronForm : Form
 
     private void ApplyResponse(PatronResponse response)
     {
+        if (response.AppBaseline is not null)
+        {
+            appBaseline = response.AppBaseline;
+        }
+
+        if (showingDesktop && response.State is "ending" or "unavailable" or "cleanup-failed")
+        {
+            CloseBrowserWindows();
+        }
+
         if (response.SignInMode is "both" or "username" or "passcode")
         {
             signInMode = response.SignInMode;
@@ -301,6 +336,7 @@ internal sealed class PatronForm : Form
             {
                 passcode.Clear();
             }
+
             else if (signInMode == "passcode")
             {
                 username.Clear();
@@ -310,10 +346,38 @@ internal sealed class PatronForm : Form
         if (response.State == "ending")
         {
             ending = true;
+            username.Clear();
+            passcode.Clear();
             remainingAtUpdate = null;
             remaining.Text = "";
             ShowPreparingScreen();
             return;
+        }
+
+        if (response.State == "cleanup-failed")
+        {
+            ending = true;
+            username.Clear();
+            passcode.Clear();
+            remainingAtUpdate = null;
+            remaining.Text = "";
+            ShowPreparingScreen();
+            preparing.Visible = false;
+            staffLogin.Visible = true;
+            title.Text = "Cleanup needs staff";
+            message.Text = response.Message ?? "Cleanup could not finish. Please ask staff for help.";
+            return;
+        }
+
+        if (ending && response.State == "unavailable")
+        {
+            ShowPreparingScreen();
+            return;
+        }
+
+        if (response.State is "active" or "login")
+        {
+            ending = false;
         }
 
         if (response.State == "active" && response.RemainingSeconds is >= 0)
@@ -329,6 +393,12 @@ internal sealed class PatronForm : Form
             return;
         }
 
+        if (showingDesktop)
+        {
+            username.Clear();
+            passcode.Clear();
+        }
+
         remainingAtUpdate = null;
         login.Visible = response.State == "login" && signInMode is not null;
         ShowLoginScreen();
@@ -336,6 +406,53 @@ internal sealed class PatronForm : Form
         end.Enabled = false;
         end.Visible = false;
         message.Text = response.Message ?? "The session is unavailable. Please ask staff for help.";
+    }
+
+    private void CloseBrowserWindows()
+    {
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            var names = new List<string> { "chrome", "msedge" };
+            if (appBaseline?.Firefox == true)
+            {
+                names.Add("firefox");
+            }
+            if (appBaseline?.ReaderRecent is not null)
+            {
+                names.AddRange(["AcroRd32", "Acrobat"]);
+            }
+            if (appBaseline?.LibreOfficeRecent is not null)
+            {
+                names.AddRange(["soffice", "soffice.bin"]);
+            }
+            foreach (var name in names)
+            {
+                var processes = Process.GetProcessesByName(name);
+                try
+                {
+                    foreach (var process in processes)
+                    {
+                        if (process.SessionId == current.SessionId && !process.HasExited)
+                        {
+                            process.CloseMainWindow();
+                        }
+                    }
+                }
+                finally
+                {
+                    foreach (var process in processes)
+                    {
+                        process.Dispose();
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            MessageBox.Show(this, $"Close the open apps so cleanup can finish. {ex.Message}",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     private void ShowLoginScreen()
@@ -425,6 +542,21 @@ internal sealed class PatronForm : Form
         }
 
         base.OnFormClosing(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int queryEndSession = 0x0011;
+        const long logoff = 0x80000000L;
+        if (m.Msg == queryEndSession && (m.LParam.ToInt64() & logoff) != 0
+            && !staffControlsOpen && (showingDesktop || ending || busy))
+        {
+            signOutRequested = !ending;
+            m.Result = IntPtr.Zero;
+            return;
+        }
+
+        base.WndProc(ref m);
     }
 
     protected override void Dispose(bool disposing)

@@ -13,8 +13,17 @@ keeps CLM sign-in unavailable while recovery is pending. Do not manually
 delete the cleanup state or re-enable the guest account without reviewing
 the profile and the failure.
 
-Windows controls the sign-out and sign-in transition, so the reset message
-cannot hide every Windows screen and there is no fixed reset time.
+When cleanup is pending, the installer offers an optional guest profile reset.
+If confirmed, it attempts to delete and recreate the guest profile, including
+its local files, app data and sign-ins. Cloud-synced deletions can also affect
+online files. Back up important data and disconnect sync first. Declining
+preserves the pending state. If recovery fails, the state is retained and the
+agent service may be stopped and its cleanup task disabled. The recovery path
+is experimental and has not been runtime-tested.
+
+The guest normally remains signed in after cleanup succeeds or fails. The
+agent displays an error and retries failed cleanup. Windows or a person can
+still end the Windows session. There is no fixed reset time.
 
 ## Administrator recovery
 

@@ -19,6 +19,8 @@ internal sealed class PatronCoordinator : BackgroundService
     private string signInMode = "both";
     private PrintManager? printing;
     private bool windowsSignInFailed;
+    private string? cleanupFailure;
+    private long cleanupFailureAt;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -67,21 +69,6 @@ internal sealed class PatronCoordinator : BackgroundService
         }
     }
 
-    internal static void SignOutGuests()
-    {
-        try
-        {
-            foreach (var session in GuestSessions.Find())
-            {
-                GuestSessions.LogOff(session);
-            }
-        }
-        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
-        {
-            AgentWorker.Log($"Could not sign out the guest while stopping: {ex.Message}");
-        }
-    }
-
     public async Task<PatronResponse> SignInAsync(string username, string passcode, int windowsSession,
         CancellationToken cancellationToken)
     {
@@ -117,14 +104,27 @@ internal sealed class PatronCoordinator : BackgroundService
                 unstarted = id;
             }
 
+            PatronCleanupSettings cleanup;
             try
             {
-                var directories = await dashboard.CleanupDirectoriesAsync(cancellationToken);
-                GuestProfileCleanup.Begin(windowsSession, directories);
+                cleanup = await dashboard.CleanupSettingsAsync(cancellationToken);
+                if (cleanup.Browsers!.Configured)
+                {
+                    GuestBrowserPolicy.Apply(cleanup.Browsers);
+                }
+                if (cleanup.AppBaseline!.Configured)
+                {
+                    GuestAppBaselinePolicy.Apply(cleanup.AppBaseline, windowsSession);
+                }
+                if (cleanup.AppBaseline.Firefox)
+                {
+                    SameProfileReset.ClearFirefoxPasswords(windowsSession, GuestAccount.Find());
+                }
+                GuestProfileCleanup.Begin(windowsSession, cleanup.Directories, cleanup.Browsers!, cleanup.AppBaseline!);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
                 or Win32Exception or System.Security.SecurityException or ArgumentException or HttpRequestException
-                or System.Text.Json.JsonException or TaskCanceledException)
+                or System.Text.Json.JsonException or TaskCanceledException or System.Runtime.InteropServices.COMException)
             {
                 AgentWorker.Log($"Could not prepare guest profile cleanup: {ex.Message}");
                 return new PatronResponse("unavailable",
@@ -143,7 +143,7 @@ internal sealed class PatronCoordinator : BackgroundService
                 startedAt, clock);
             lock (gate)
             {
-                active = new ActiveSession(lease, windowsSession, clock.GetTimestamp())
+                active = new ActiveSession(lease, windowsSession, clock.GetTimestamp(), cleanup.AppBaseline!)
                 {
                     SeenGuest = true
                 };
@@ -151,7 +151,7 @@ internal sealed class PatronCoordinator : BackgroundService
             }
 
             return new PatronResponse("active", null, lease.ServerExpiry,
-                Math.Max(0, lease.Remaining().TotalSeconds));
+                Math.Max(0, lease.Remaining().TotalSeconds), AppBaseline: cleanup.AppBaseline);
         }
         finally
         {
@@ -166,6 +166,11 @@ internal sealed class PatronCoordinator : BackgroundService
     {
         lock (gate)
         {
+            if (cleanupFailure is not null)
+            {
+                return new PatronResponse("cleanup-failed", cleanupFailure, null);
+            }
+
             if (active is not null && active.WindowsSession == windowsSession && active.EndRequested)
             {
                 return new PatronResponse("ending", ResetMessage, null);
@@ -191,7 +196,7 @@ internal sealed class PatronCoordinator : BackgroundService
             }
 
             return new PatronResponse("active", null, active.Lease.ServerExpiry,
-                Math.Max(0, active.Lease.Remaining().TotalSeconds));
+                Math.Max(0, active.Lease.Remaining().TotalSeconds), AppBaseline: active.AppBaseline);
         }
     }
 
@@ -224,14 +229,16 @@ internal sealed class PatronCoordinator : BackgroundService
     public async Task<PatronResponse> PrintRequestAsync(int windowsSession, PatronRequest request, CancellationToken token)
     {
         ActiveSession? current;
+        bool cleanupFailed;
         lock (gate)
         {
             current = active;
+            cleanupFailed = cleanupFailure is not null;
         }
         if (current is null || current.WindowsSession != windowsSession || current.EndRequested
             || current.Lease.MustEnd())
         {
-            if (request.Action == "status")
+            if (request.Action == "status" && !cleanupFailed)
             {
                 var mode = await dashboard!.SignInModeAsync(token);
                 lock (gate)
@@ -353,7 +360,9 @@ internal sealed class PatronCoordinator : BackgroundService
         {
             lock (gate)
             {
-                if (ready || busy || active is not null || windowsSignInFailed)
+                if (ready || busy || active is not null || windowsSignInFailed
+                    || (cleanupFailure is not null
+                        && clock.GetElapsedTime(cleanupFailureAt) < TimeSpan.FromSeconds(30)))
                 {
                     continue;
                 }
@@ -362,12 +371,21 @@ internal sealed class PatronCoordinator : BackgroundService
             }
 
             var recovered = false;
+            var cleaning = false;
             try
             {
                 await printing!.CleanupDocumentsAsync(cancellationToken);
-                if (!GuestProfileCleanup.Complete(signOutGuests: true))
+                cleaning = true;
+                var complete = GuestProfileCleanup.Complete(recoverActiveGuest: true);
+                cleaning = false;
+                if (!complete)
                 {
                     continue;
+                }
+
+                lock (gate)
+                {
+                    cleanupFailure = null;
                 }
 
                 var mode = await dashboard!.SignInModeAsync(cancellationToken);
@@ -402,6 +420,14 @@ internal sealed class PatronCoordinator : BackgroundService
                 or System.Text.Json.JsonException or ArgumentException or OverflowException
                 or NotSupportedException or DllNotFoundException or EntryPointNotFoundException)
             {
+                if (cleaning)
+                {
+                    lock (gate)
+                    {
+                        cleanupFailure = "Cleanup could not finish. Please ask staff for help and do not use this computer.";
+                        cleanupFailureAt = clock.GetTimestamp();
+                    }
+                }
                 AgentWorker.Log($"Patron session recovery is waiting: {ex.Message}");
             }
             finally
@@ -487,11 +513,13 @@ internal sealed class PatronCoordinator : BackgroundService
         }
     }
 
-    private sealed class ActiveSession(PatronSessionLease lease, int windowsSession, long grantedAt)
+    private sealed class ActiveSession(PatronSessionLease lease, int windowsSession, long grantedAt,
+        PatronAppBaselineSettings appBaseline)
     {
         public PatronSessionLease Lease { get; } = lease;
         public int WindowsSession { get; } = windowsSession;
         public long GrantedAt { get; } = grantedAt;
+        public PatronAppBaselineSettings AppBaseline { get; } = appBaseline;
         public DateTime StartedUtc { get; } = DateTime.UtcNow;
         public bool SeenGuest { get; set; }
         public bool EndRequested { get; set; }

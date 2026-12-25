@@ -97,7 +97,7 @@ internal static class GuestLogonSetup
         }
     }
 
-    private static void CheckPendingCleanup(SecurityIdentifier guest)
+    internal static void CheckPendingCleanup(SecurityIdentifier guest)
     {
         if (!File.Exists(AgentConfig.CleanupStatePath))
         {

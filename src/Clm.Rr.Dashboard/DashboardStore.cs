@@ -63,7 +63,9 @@ public sealed record DashboardData(
     PrintJobCharge[]? PrintJobs = null,
     bool CountDuplexAsTwoPages = false,
     DateOnly? LastPrintClosingReset = null,
-    string[]? PatronCleanupDirectories = null);
+    string[]? PatronCleanupDirectories = null,
+    PatronBrowserSettings? PatronBrowsers = null,
+    PatronAppBaselineSettings? PatronAppBaseline = null);
 
 public sealed partial class DashboardStore : IDisposable
 {

@@ -30,38 +30,134 @@ internal static class PrototypeReset
         MachineSafety.Check();
         var profile = GuestProfile.GetPath();
         using var current = Process.GetCurrentProcess();
-        Run(profile, Registry.CurrentUser, current.SessionId, Targets, MachineSafety.Check);
+        Run(profile, Registry.CurrentUser, current.SessionId, Targets, MachineSafety.Check, false, false,
+            false, false, false);
     }
 
-    public static void RunForSession(string sid, int session, string[] directories)
+    public static void RunForSession(string sid, int session, string[] directories, bool chrome, bool edge,
+        bool firefox, bool reader, bool libreOffice)
     {
         using var user = Registry.Users.OpenSubKey(sid)
             ?? throw new InvalidOperationException("The guest Windows registry is not loaded.");
         var profile = GuestProfile.GetPath(sid);
         var targets = directories.Select(path => path.Split('\\')).ToArray();
-        Run(profile, user, session, targets, () => MachineSafety.CheckSync(user));
+        Run(profile, user, session, targets, checkSafety: null, chrome, edge, firefox, reader, libreOffice);
     }
 
-    private static void Run(string profile, RegistryKey user, int session, string[][] targets, Action checkSafety)
+    private static void Run(string profile, RegistryKey user, int session, string[][] targets, Action? checkSafety,
+        bool chrome, bool edge, bool firefox, bool reader, bool libreOffice)
     {
-        checkSafety();
+        checkSafety?.Invoke();
         GuestProfile.CheckFolders(profile, user);
-        StopApps(session);
+        if (chrome)
+        {
+            WaitForBrowserExit("chrome", session);
+        }
+        if (edge)
+        {
+            WaitForBrowserExit("msedge", session);
+        }
+        var extraApps = new List<string>();
+        if (firefox)
+        {
+            extraApps.Add("firefox");
+        }
+        if (reader)
+        {
+            extraApps.AddRange(["AcroRd32", "Acrobat"]);
+        }
+        if (libreOffice)
+        {
+            extraApps.AddRange(["soffice", "soffice.bin"]);
+        }
+        foreach (var name in extraApps)
+        {
+            WaitForBrowserExit(name, session);
+        }
+        StopApps(session, chrome, edge);
         using var root = HandleCleaner.OpenProfile(profile);
         foreach (var target in targets)
         {
             ProcessTarget(root, target, delete: false);
         }
+        if (firefox)
+        {
+            FirefoxPasswordCleanup.Run(root, delete: false);
+        }
 
         GuestProfile.CheckFolders(profile, user);
         foreach (var target in targets)
         {
-            checkSafety();
+            checkSafety?.Invoke();
             ProcessTarget(root, target, delete: true);
+        }
+        if (firefox)
+        {
+            DeleteFirefoxPasswords(root, session);
         }
 
         GuestProfile.CheckFolders(profile, user);
         EnsureAppsStopped(session);
+        foreach (var name in extraApps)
+        {
+            EnsureAppStopped(name, session);
+        }
+    }
+
+    public static void ClearFirefoxPasswords(string profile, int session)
+    {
+        EnsureAppStopped("firefox", session);
+        using var root = HandleCleaner.OpenProfile(profile);
+        FirefoxPasswordCleanup.Run(root, delete: false);
+        DeleteFirefoxPasswords(root, session);
+    }
+
+    private static void DeleteFirefoxPasswords(SafeFileHandle root, int session)
+    {
+        EnsureAppStopped("firefox", session);
+        FirefoxPasswordCleanup.Run(root, delete: true);
+        EnsureAppStopped("firefox", session);
+        FirefoxPasswordCleanup.Run(root, delete: false, requireEmpty: true);
+    }
+
+    private static void WaitForBrowserExit(string name, int session)
+    {
+        var timeout = Stopwatch.StartNew();
+        while (true)
+        {
+            var running = false;
+            var processes = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var process in processes)
+                {
+                    if (process.SessionId != session || process.HasExited)
+                    {
+                        continue;
+                    }
+
+                    running = true;
+                }
+            }
+            finally
+            {
+                foreach (var process in processes)
+                {
+                    process.Dispose();
+                }
+            }
+
+            if (!running)
+            {
+                return;
+            }
+            if (timeout.Elapsed >= TimeSpan.FromSeconds(30))
+            {
+                throw new InvalidOperationException($"{name} could not close normally. Ask staff to close it and retry.");
+            }
+
+            Thread.Sleep(250);
+        }
     }
 
     private static void ProcessTarget(SafeFileHandle root, string[] target, bool delete)
@@ -86,10 +182,15 @@ internal static class PrototypeReset
         }
     }
 
-    private static void StopApps(int session)
+    private static void StopApps(int session, bool chrome, bool edge)
     {
         foreach (var name in AppNames)
         {
+            if ((chrome && name == "chrome") || (edge && name == "msedge"))
+            {
+                continue;
+            }
+
             var processes = Process.GetProcessesByName(name);
             try
             {
@@ -123,20 +224,25 @@ internal static class PrototypeReset
     {
         foreach (var name in AppNames)
         {
-            var processes = Process.GetProcessesByName(name);
-            try
+            EnsureAppStopped(name, session);
+        }
+    }
+
+    private static void EnsureAppStopped(string name, int session)
+    {
+        var processes = Process.GetProcessesByName(name);
+        try
+        {
+            if (processes.Any(process => process.SessionId == session && !process.HasExited))
             {
-                if (processes.Any(process => process.SessionId == session && !process.HasExited))
-                {
-                    throw new InvalidOperationException($"{name} is still running or restarted. Close it and retry.");
-                }
+                throw new InvalidOperationException($"{name} is still running or restarted. Close it and retry.");
             }
-            finally
+        }
+        finally
+        {
+            foreach (var process in processes)
             {
-                foreach (var process in processes)
-                {
-                    process.Dispose();
-                }
+                process.Dispose();
             }
         }
     }

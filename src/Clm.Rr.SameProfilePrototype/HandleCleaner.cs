@@ -9,11 +9,13 @@ internal static class HandleCleaner
 {
     private const uint DirectoryAttribute = 0x10;
     private const uint ReparseAttribute = 0x400;
+    private const uint MountPointTag = 0xA0000003;
     private const int BufferSize = 65536;
     private const int NameOffset = 68;
     private const int EntryLimit = 100000;
     private const int DepthLimit = 128;
     private const uint ReadDirectoryAndAttributes = 0x00100081;
+    private const uint ReadAttributes = 0x00100080;
     private const uint DeleteAccess = 0x00010000;
     private const uint ShareReadWrite = 3;
     private const uint OpenReparseDirectory = 0x02200000;
@@ -77,6 +79,135 @@ internal static class HandleCleaner
         VisitTarget(root, components, delete: true);
     }
 
+    public static SafeFileHandle? OpenDirectory(SafeFileHandle root, string[] components)
+    {
+        SafeFileHandle? owned = null;
+        try
+        {
+            foreach (var component in components)
+            {
+                var next = OpenRelative(owned ?? root, component, delete: false, missingAllowed: true);
+                if (next is null)
+                {
+                    owned?.Dispose();
+                    return null;
+                }
+
+                owned?.Dispose();
+                owned = next;
+                RequireDirectory(owned);
+            }
+
+            var result = owned;
+            owned = null;
+            return result;
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
+    }
+
+    public static string? ReadText(SafeFileHandle directory, string name)
+    {
+        var file = OpenRelative(directory, name, delete: false, missingAllowed: true);
+        if (file is null)
+        {
+            return null;
+        }
+
+        using (file)
+        {
+            var attributes = GetAttributes(file);
+            if ((attributes & (ReparseAttribute | DirectoryAttribute)) != 0)
+            {
+                throw new InvalidOperationException($"Firefox {name} is a link or is not a file.");
+            }
+
+            using var stream = new FileStream(file, FileAccess.Read);
+            if (stream.Length > 1024 * 1024)
+            {
+                throw new InvalidOperationException($"Firefox {name} is too large to inspect.");
+            }
+            using var reader = new StreamReader(stream, new UTF8Encoding(false, true), true);
+            var buffer = new char[1024 * 1024 + 1];
+            var count = 0;
+            while (count < buffer.Length)
+            {
+                var read = reader.Read(buffer, count, buffer.Length - count);
+                if (read == 0)
+                {
+                    return new string(buffer, 0, count);
+                }
+                count += read;
+            }
+            throw new InvalidOperationException($"Firefox {name} is too large to inspect.");
+        }
+    }
+
+    public static string[] DirectoryNames(SafeFileHandle directory, Func<string, bool> include)
+    {
+        var names = new List<string>();
+        foreach (var entry in ReadNames(directory))
+        {
+            if (!include(entry.Name) || (entry.Attributes & (DirectoryAttribute | ReparseAttribute)) == 0)
+            {
+                continue;
+            }
+
+            using var child = OpenRelative(directory, entry.Name, delete: false, missingAllowed: false)
+                ?? throw new InvalidOperationException("A Firefox profile directory disappeared.");
+            RequireDirectory(child);
+            names.Add(entry.Name);
+        }
+        return names.ToArray();
+    }
+
+    public static void FirefoxPasswordFiles(SafeFileHandle directory, bool delete, bool requireEmpty)
+    {
+        foreach (var entry in ReadNames(directory))
+        {
+            if (!IsFirefoxPasswordFile(entry.Name))
+            {
+                continue;
+            }
+            if (requireEmpty)
+            {
+                throw new InvalidOperationException("A Firefox password file remains after cleanup.");
+            }
+
+            using var file = OpenRelative(directory, entry.Name, delete, missingAllowed: false)
+                ?? throw new InvalidOperationException("A Firefox password file disappeared.");
+            var attributes = GetAttributes(file);
+            if ((attributes & (ReparseAttribute | DirectoryAttribute)) != 0)
+            {
+                throw new InvalidOperationException("A Firefox password file is a link or is not a file.");
+            }
+            if (delete)
+            {
+                byte disposition = 1;
+                if (!SetFileInformationByHandle(file, 4, ref disposition, sizeof(byte)))
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not delete a Firefox password file.");
+                }
+            }
+        }
+    }
+
+    private static bool IsFirefoxPasswordFile(string name)
+    {
+        return name.Equals("logins.json", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("logins.json.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("logins.json-", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("logins-backup.json", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("logins-backup.json.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("signons.sqlite", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("signons.sqlite-", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("signons.txt", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("signons2.txt", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("signons3.txt", StringComparison.OrdinalIgnoreCase);
+    }
+
     private static void VisitTarget(SafeFileHandle root, string[] components, bool delete)
     {
         var opened = new List<SafeFileHandle>();
@@ -97,7 +228,9 @@ internal static class HandleCleaner
             }
 
             var remaining = EntryLimit;
-            VisitDirectory(current, delete, 0, ref remaining);
+            var documentsRoot = components.Length == 1
+                && components[0].Equals("Documents", StringComparison.OrdinalIgnoreCase);
+            VisitDirectory(current, delete, 0, ref remaining, documentsRoot);
         }
         finally
         {
@@ -108,22 +241,28 @@ internal static class HandleCleaner
         }
     }
 
-    private static void VisitDirectory(SafeFileHandle directory, bool delete, int depth, ref int remaining)
+    private static void VisitDirectory(SafeFileHandle directory, bool delete, int depth, ref int remaining,
+        bool documentsRoot)
     {
         if (depth >= DepthLimit)
         {
             throw new InvalidOperationException("A cleanup folder is nested too deeply.");
         }
 
-        var names = ReadNames(directory);
-        foreach (var name in names)
+        var entries = ReadNames(directory);
+        foreach (var entry in entries)
         {
             if (--remaining < 0)
             {
                 throw new InvalidOperationException("A cleanup folder contains too many entries.");
             }
 
-            using var child = OpenRelative(directory, name, delete, missingAllowed: false)
+            if (documentsRoot && IsCompatibilityJunction(directory, entry))
+            {
+                continue;
+            }
+
+            using var child = OpenRelative(directory, entry.Name, delete, missingAllowed: false)
                 ?? throw new InvalidOperationException("A cleanup entry disappeared.");
             var attributes = GetAttributes(child);
             if ((attributes & ReparseAttribute) != 0)
@@ -133,7 +272,7 @@ internal static class HandleCleaner
 
             if ((attributes & DirectoryAttribute) != 0)
             {
-                VisitDirectory(child, delete, depth + 1, ref remaining);
+                VisitDirectory(child, delete, depth + 1, ref remaining, documentsRoot: false);
             }
 
             if (delete)
@@ -147,9 +286,26 @@ internal static class HandleCleaner
         }
     }
 
-    private static List<string> ReadNames(SafeFileHandle directory)
+    private static bool IsCompatibilityJunction(SafeFileHandle directory, DirectoryEntry entry)
     {
-        var names = new List<string>();
+        if ((entry.Attributes & ReparseAttribute) == 0
+            || !(entry.Name.Equals("My Music", StringComparison.OrdinalIgnoreCase)
+                || entry.Name.Equals("My Pictures", StringComparison.OrdinalIgnoreCase)
+                || entry.Name.Equals("My Videos", StringComparison.OrdinalIgnoreCase)))
+        {
+            return false;
+        }
+
+        using var link = OpenRelative(directory, entry.Name, delete: false, missingAllowed: false, metadataOnly: true)
+            ?? throw new InvalidOperationException("A compatibility junction disappeared.");
+        var info = GetAttributeInfo(link);
+        return (info.Attributes & (DirectoryAttribute | ReparseAttribute)) == (DirectoryAttribute | ReparseAttribute)
+            && info.ReparseTag == MountPointTag;
+    }
+
+    private static List<DirectoryEntry> ReadNames(SafeFileHandle directory)
+    {
+        var names = new List<DirectoryEntry>();
         var buffer = Marshal.AllocHGlobal(BufferSize);
         try
         {
@@ -193,7 +349,8 @@ internal static class HandleCleaner
                             throw new InvalidDataException("Windows returned an invalid cleanup name.");
                         }
 
-                        names.Add(name);
+                        var attributes = unchecked((uint)Marshal.ReadInt32(buffer, offset + 56));
+                        names.Add(new DirectoryEntry(name, attributes));
                         if (names.Count > EntryLimit)
                         {
                             throw new InvalidOperationException("A cleanup folder contains too many entries.");
@@ -221,7 +378,8 @@ internal static class HandleCleaner
         }
     }
 
-    private static SafeFileHandle? OpenRelative(SafeFileHandle directory, string name, bool delete, bool missingAllowed)
+    private static SafeFileHandle? OpenRelative(SafeFileHandle directory, string name, bool delete, bool missingAllowed,
+        bool metadataOnly = false)
     {
         if (string.IsNullOrEmpty(name) || name is "." or ".." || name.IndexOfAny(['\\', '/', ':', '\0']) >= 0)
         {
@@ -252,7 +410,8 @@ internal static class HandleCleaner
                         ObjectName = namePointer,
                         Attributes = CaseInsensitiveNoReparse
                     };
-                    var access = ReadDirectoryAndAttributes | (delete ? DeleteAccess : 0u);
+                    var access = (metadataOnly ? ReadAttributes : ReadDirectoryAndAttributes)
+                        | (delete ? DeleteAccess : 0u);
                     var status = NtCreateFile(out var file, access, ref attributes, out _, IntPtr.Zero,
                         0, ShareReadWrite, 1, RelativeOpenReparse, IntPtr.Zero, 0);
                     if (status != 0)
@@ -299,13 +458,20 @@ internal static class HandleCleaner
 
     private static uint GetAttributes(SafeFileHandle handle)
     {
+        return GetAttributeInfo(handle).Attributes;
+    }
+
+    private static AttributeTag GetAttributeInfo(SafeFileHandle handle)
+    {
         if (!GetFileInformationByHandleEx(handle, 9, out var information, Marshal.SizeOf<AttributeTag>()))
         {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not inspect a cleanup entry.");
         }
 
-        return information.Attributes;
+        return information;
     }
+
+    private readonly record struct DirectoryEntry(string Name, uint Attributes);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct UnicodeString

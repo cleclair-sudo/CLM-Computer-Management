@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Clm.Rr.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.VisualBasic.FileIO;
@@ -20,6 +21,8 @@ public sealed class SetupModel(DashboardStore store) : PageModel
     public DashboardPreferences Preferences { get; private set; } = null!;
     public string PatronSignInMode { get; private set; } = "both";
     public string[] CleanupDirectories { get; private set; } = [];
+    public PatronBrowserSettings BrowserSettings { get; private set; } = new(false, false);
+    public PatronAppBaselineSettings AppBaseline { get; private set; } = new();
     public AppOption[] AppOptions { get; private set; } = [];
     public HashSet<Guid> DuplicatePasscodes { get; private set; } = [];
     [BindProperty(SupportsGet = true)]
@@ -42,7 +45,10 @@ public sealed class SetupModel(DashboardStore store) : PageModel
             .SelectMany(group => group.Select(item => item.Id)).ToHashSet();
         Preferences = store.GetPreferences();
         PatronSignInMode = store.GetPatronSignInMode();
-        CleanupDirectories = store.GetPatronCleanup().Directories;
+        var cleanup = store.GetPatronCleanup();
+        CleanupDirectories = cleanup.Directories;
+        BrowserSettings = cleanup.Browsers ?? new PatronBrowserSettings(false, false);
+        AppBaseline = cleanup.AppBaseline ?? new PatronAppBaselineSettings();
         AppOptions = GetAppOptions(data);
         Weekly = Hours?.Weekly ?? Enum.GetValues<DayOfWeek>()
             .Select(day => new WeeklyHours(day, new OpenWindow(true, new TimeOnly(9, 0), new TimeOnly(17, 0))))
@@ -219,6 +225,47 @@ public sealed class SetupModel(DashboardStore store) : PageModel
                 StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             store.SetPatronCleanup(paths);
             TempData["Message"] = "Cleanup directories saved. New patron sessions use these settings.";
+        }
+
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostPatronBrowsers(bool chrome, bool edge)
+    {
+        try
+        {
+            store.SetPatronBrowsers(new PatronBrowserSettings(chrome, edge, true));
+            TempData["Message"] = "Browser settings saved. Updated agents apply them when the next session starts.";
+        }
+        catch (ArgumentException ex)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostAppBaseline(bool firefox, bool firefoxHistory, bool firefoxCookies,
+        bool firefoxCache, bool firefoxFormData, bool officeSkipStart, int? wordRecent, int? excelRecent,
+        int? powerPointRecent, int? readerRecent, int? libreOfficeRecent)
+    {
+        try
+        {
+            if (!ModelState.IsValid)
+            {
+                throw new ArgumentException("Enter valid recent-file limits.");
+            }
+
+            var baseline = new PatronAppBaselineSettings(true, firefox, firefoxHistory, firefoxCookies,
+                firefoxCache, firefoxFormData, officeSkipStart, wordRecent, excelRecent, powerPointRecent,
+                readerRecent, libreOfficeRecent);
+            store.SetPatronAppBaseline(baseline);
+            TempData["Message"] = "Application baselines saved. Updated agents apply them for the next session.";
         }
         catch (ArgumentException ex)
         {

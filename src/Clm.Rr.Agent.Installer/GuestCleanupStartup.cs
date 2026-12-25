@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Text;
 using System.Xml;
@@ -15,7 +16,89 @@ internal static class GuestCleanupStartup
     private static readonly string Folder = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CLM-RR Agent");
 
-    public static void Install()
+    public static CleanupTaskPause Pause(bool pendingCleanup)
+    {
+        var type = Type.GetTypeFromProgID("Schedule.Service")
+            ?? throw new InvalidOperationException("Windows Task Scheduler is unavailable.");
+        dynamic scheduler = Activator.CreateInstance(type)
+            ?? throw new InvalidOperationException("Could not open Windows Task Scheduler.");
+        scheduler.Connect();
+        dynamic folder = scheduler.GetFolder("\\");
+        dynamic task;
+        try
+        {
+            task = folder.GetTask(TaskName);
+        }
+        catch (COMException ex) when (ex.HResult == unchecked((int)0x80070002))
+        {
+            return new CleanupTaskPause(null, false, pendingCleanup);
+        }
+
+        ValidateTask((string)task.Xml, Path.Combine(Folder, "Clm.Rr.Agent.exe"), allowPausedTask: true);
+        bool enabled = task.Enabled;
+        if (enabled)
+        {
+            task.Enabled = false;
+        }
+
+        try
+        {
+            try
+            {
+                task.Stop(0);
+            }
+            catch (COMException ex) when (ex.HResult == unchecked((int)0x8004130B))
+            {
+            }
+
+            var deadline = DateTime.UtcNow.AddSeconds(30);
+            while ((int)task.GetInstances(0).Count != 0)
+            {
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new InvalidOperationException("The guest cleanup task did not stop.");
+                }
+
+                Thread.Sleep(250);
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            if (enabled)
+            {
+                task.Enabled = true;
+            }
+            throw;
+        }
+
+        return new CleanupTaskPause(task, enabled, pendingCleanup);
+    }
+
+    internal sealed class CleanupTaskPause(object? task, bool wasEnabled, bool pendingCleanup) : IDisposable
+    {
+        private bool completed;
+        private bool enableAfterSuccess;
+
+        public bool TaskPresent => task is not null;
+        public bool WasEnabled => wasEnabled;
+
+        public void Complete(bool enableTask = false)
+        {
+            enableAfterSuccess = enableTask;
+            completed = true;
+        }
+
+        public void Dispose()
+        {
+            if (task is not null && (wasEnabled || (completed && enableAfterSuccess))
+                && (completed || (!pendingCleanup && !File.Exists(AgentConfig.CleanupStatePath))))
+            {
+                ((dynamic)task).Enabled = true;
+            }
+        }
+    }
+
+    public static void Install(bool allowPausedTask = false)
     {
         var executable = Path.Combine(Folder, "Clm.Rr.Agent.exe");
         if (!Directory.Exists(Folder) || !File.Exists(executable)
@@ -28,7 +111,7 @@ internal static class GuestCleanupStartup
         var (queryCode, output, _) = RunScheduler("/Query", "/TN", TaskName, "/XML");
         if (queryCode == 0)
         {
-            ValidateTask(output, executable);
+            ValidateTask(output, executable, allowPausedTask);
             return;
         }
 
@@ -90,7 +173,7 @@ internal static class GuestCleanupStartup
                         new XElement(ns + "Arguments", "cleanup")))));
     }
 
-    private static void ValidateTask(string xml, string executable)
+    private static void ValidateTask(string xml, string executable, bool allowPausedTask = false)
     {
         XDocument document;
         try
@@ -125,7 +208,7 @@ internal static class GuestCleanupStartup
             || !DateTime.TryParse((string?)calendar.Element(ns + "StartBoundary"), out _)
             || (string?)calendar.Element(ns + "ScheduleByDay")?.Element(ns + "DaysInterval") != "1"
             || IsFalse(calendar.Element(ns + "Enabled")) || IsFalse(boot.Element(ns + "Enabled"))
-            || IsFalse(settings?.Element(ns + "Enabled"))
+            || (!allowPausedTask && IsFalse(settings?.Element(ns + "Enabled")))
             || (string?)settings?.Element(ns + "MultipleInstancesPolicy") != "IgnoreNew"
             || (string?)settings?.Element(ns + "ExecutionTimeLimit") != "PT0S"
             || !string.Equals((string?)settings?.Element(ns + "StartWhenAvailable"), "true", StringComparison.OrdinalIgnoreCase)

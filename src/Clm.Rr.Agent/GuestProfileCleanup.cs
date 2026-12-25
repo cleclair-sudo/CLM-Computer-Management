@@ -17,9 +17,12 @@ internal static class GuestProfileCleanup
     private const string ProfileList = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList";
     private static string StatePath => AgentConfig.CleanupStatePath;
 
-    public static void Begin(int sessionId, string[] directories)
+    public static void Begin(int sessionId, string[] directories, PatronBrowserSettings browsers,
+        PatronAppBaselineSettings appBaseline)
     {
         PatronCleanup.Validate(directories);
+        PatronCleanup.ValidateBrowserProfiles(directories, browsers);
+        PatronCleanup.ValidateAppBaseline(directories, appBaseline);
         WithLock(() =>
         {
             if (Exists(StatePath))
@@ -42,7 +45,7 @@ internal static class GuestProfileCleanup
             var profile = ValidatedProfilePath(guest.Value);
 
             var state = new CleanupState(guest.Value, profile, Mode: "same-profile",
-                Directories: (string[])directories.Clone());
+                Directories: (string[])directories.Clone(), Browsers: browsers, AppBaseline: appBaseline);
             using (var stream = new FileStream(StatePath, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 4096, FileOptions.WriteThrough))
             {
@@ -60,7 +63,7 @@ internal static class GuestProfileCleanup
         });
     }
 
-    public static bool Complete(bool signOutGuests)
+    public static bool Complete(bool recoverActiveGuest)
     {
         var complete = false;
         WithLock(() =>
@@ -86,9 +89,15 @@ internal static class GuestProfileCleanup
             }
 
             SetAccountDisabled(guest, true);
+            if (state.ResetRequested)
+            {
+                throw new InvalidOperationException(
+                    "A guest profile recovery was interrupted. Run setup again to retry the approved reset.");
+            }
+
             if (state.Mode == "same-profile")
             {
-                complete = CompleteSameProfile(state, guest, signOutGuests);
+                complete = CompleteSameProfile(state, guest, recoverActiveGuest);
                 return;
             }
 
@@ -101,13 +110,10 @@ internal static class GuestProfileCleanup
             var sessions = GuestSessions.Find();
             if (sessions.Length != 0)
             {
-                if (signOutGuests)
+                if (recoverActiveGuest)
                 {
-                    AgentWorker.Log("Guest profile cleanup is waiting for Windows sessions to sign out.");
-                    foreach (var session in sessions)
-                    {
-                        GuestSessions.LogOff(session);
-                    }
+                    throw new InvalidOperationException(
+                        "A previous profile recovery requires the guest to sign out. Administrator review is required.");
                 }
 
                 return;
@@ -190,57 +196,154 @@ internal static class GuestProfileCleanup
         return complete;
     }
 
-    private static bool CompleteSameProfile(CleanupState state, SecurityIdentifier guest, bool signOutGuests)
+    public static void ResetPendingProfile()
+    {
+        WithLock(() =>
+        {
+            if (!Exists(StatePath))
+            {
+                throw new InvalidOperationException("There is no pending guest cleanup to recover.");
+            }
+
+            var state = ReadState();
+            var guest = GuestAccount.Find();
+            if (!string.Equals(state.Sid, guest.Value, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("The pending cleanup belongs to a different guest account.");
+            }
+
+            if (state.Mode is not (null or "same-profile")
+                || (state.Mode == "same-profile" && state.ProfileDeleted && !state.ResetRequested))
+            {
+                throw new InvalidOperationException("The pending cleanup state is invalid.");
+            }
+
+            SetAccountDisabled(guest, true);
+            if (GuestSessions.Find().Length != 0)
+            {
+                throw new InvalidOperationException("Sign out LIBRARY GUEST before resetting its profile.");
+            }
+
+            using (var loaded = Registry.Users.OpenSubKey(guest.Value))
+            {
+                if (loaded is not null)
+                {
+                    throw new InvalidOperationException("Windows is still using the guest profile. Try again after it unloads.");
+                }
+            }
+
+            EnsureNoBackupProfile(guest.Value);
+            if (!state.ResetRequested)
+            {
+                // Keep an interrupted profile reset from being mistaken for completed cleanup.
+                state = state with { ResetRequested = true, Cleaned = false };
+                SaveState(state);
+            }
+
+            if (!state.ProfileDeleted)
+            {
+                DeletePendingProfile(state, guest);
+                state = state with { ProfileDeleted = true };
+                SaveState(state);
+            }
+
+            EnsureFreshProfile(guest);
+            AgentWorker.Log("An administrator recreated the guest profile after a failed cleanup; completing recovery.");
+            SetAccountDisabled(guest, false);
+            try
+            {
+                File.Delete(StatePath);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                try
+                {
+                    SetAccountDisabled(guest, true);
+                }
+                catch (Exception disableEx) when (disableEx is Win32Exception or InvalidOperationException
+                    or UnauthorizedAccessException or System.Security.SecurityException)
+                {
+                    throw new InvalidOperationException(
+                        "The recovery state could not be removed and the guest account may be enabled.",
+                        new AggregateException(ex, disableEx));
+                }
+
+                throw new InvalidOperationException("The guest profile was recreated, but recovery state could not be removed.", ex);
+            }
+        });
+    }
+
+    private static void DeletePendingProfile(CleanupState state, SecurityIdentifier guest)
+    {
+        ValidateProfile(guest.Value, state.ProfilePath, requireDirectory: false);
+        var registered = ReadProfilePath(guest.Value);
+        if (registered is null)
+        {
+            if (Exists(state.ProfilePath))
+            {
+                throw new InvalidOperationException("The guest profile registration is missing but its directory remains.");
+            }
+            return;
+        }
+
+        if (!string.Equals(registered, state.ProfilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The guest profile location changed during cleanup.");
+        }
+
+        if (!DeleteProfile(guest.Value, null, null))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not delete the guest profile.");
+        }
+
+        if (ReadProfilePath(guest.Value) is not null || Exists(state.ProfilePath))
+        {
+            throw new InvalidOperationException("Windows did not completely remove the guest profile.");
+        }
+    }
+
+    private static bool CompleteSameProfile(CleanupState state, SecurityIdentifier guest, bool recoverActiveGuest)
     {
         var sessions = GuestSessions.Find();
         if (sessions.Length != 0)
         {
-            if (!signOutGuests)
+            if (!recoverActiveGuest)
             {
                 return false;
             }
 
             if (sessions.Length != 1)
             {
-                foreach (var session in sessions)
-                {
-                    GuestSessions.LogOff(session);
-                }
                 throw new InvalidOperationException("Multiple guest sessions are open. Administrator review is required.");
             }
 
-            try
+            if (state.Cleaned)
             {
-                if (state.Cleaned)
-                {
-                    state = state with { Cleaned = false };
-                    SaveState(state);
-                }
-
-                PatronCleanup.Validate(state.Directories);
-                SameProfileReset.Run(sessions[0], guest, state.ProfilePath, state.Directories!);
-                state = state with { Cleaned = true };
+                state = state with { Cleaned = false };
                 SaveState(state);
-                AgentWorker.Log("Selected same-profile cleanup locations were processed.");
-            }
-            finally
-            {
-                GuestSessions.LogOff(sessions[0]);
             }
 
-            return false;
+            PatronCleanup.Validate(state.Directories);
+            var browsers = state.Browsers ?? new PatronBrowserSettings(false, false);
+            var baseline = state.AppBaseline ?? new PatronAppBaselineSettings();
+            PatronCleanup.ValidateBrowserProfiles(state.Directories!, browsers);
+            PatronCleanup.ValidateAppBaseline(state.Directories!, baseline);
+            SameProfileReset.Run(sessions[0], guest, state.ProfilePath, state.Directories!, browsers, baseline);
+            if (baseline.Configured)
+            {
+                GuestAppBaselinePolicy.Apply(baseline, sessions[0]);
+            }
+            state = state with { Cleaned = true };
+            SaveState(state);
+            AgentWorker.Log("Selected same-profile cleanup locations were processed.");
+            FinishSameProfile(state, guest);
+            return true;
         }
 
         if (!state.Cleaned)
         {
             throw new InvalidOperationException(
                 "The guest signed out before same-profile cleanup completed. Administrator review is required.");
-        }
-
-        var profile = ValidatedProfilePath(guest.Value);
-        if (!string.Equals(profile, state.ProfilePath, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException("The guest profile changed during cleanup.");
         }
 
         using (var loaded = Registry.Users.OpenSubKey(guest.Value))
@@ -251,6 +354,19 @@ internal static class GuestProfileCleanup
             }
         }
 
+        FinishSameProfile(state, guest);
+        return true;
+    }
+
+    private static void FinishSameProfile(CleanupState state, SecurityIdentifier guest)
+    {
+        var profile = ValidatedProfilePath(guest.Value);
+        if (!string.Equals(profile, state.ProfilePath, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("The guest profile changed during cleanup.");
+        }
+
+        AgentWorker.Log("Same-profile cleanup finished; completing recovery.");
         SetAccountDisabled(guest, false);
         try
         {
@@ -261,9 +377,6 @@ internal static class GuestProfileCleanup
             SetAccountDisabled(guest, true);
             throw new InvalidOperationException("Cleanup finished, but its state could not be removed.", ex);
         }
-
-        AgentWorker.Log("Same-profile reset completed. LIBRARY GUEST is enabled for Windows sign-in.");
-        return true;
     }
 
     private static void EnsureFreshProfile(SecurityIdentifier guest)
@@ -564,7 +677,8 @@ internal static class GuestProfileCleanup
     }
 
     private sealed record CleanupState(string Sid, string ProfilePath, bool ProfileDeleted = false,
-        string? Mode = null, bool Cleaned = false, string[]? Directories = null);
+        string? Mode = null, bool Cleaned = false, string[]? Directories = null, bool ResetRequested = false,
+        PatronBrowserSettings? Browsers = null, PatronAppBaselineSettings? AppBaseline = null);
     private readonly record struct DirectoryIdentity(uint Volume, uint IndexHigh, uint IndexLow);
 
     [StructLayout(LayoutKind.Sequential)]
