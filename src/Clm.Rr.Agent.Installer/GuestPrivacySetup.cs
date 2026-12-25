@@ -13,5 +13,13 @@ internal static class GuestPrivacySetup
         {
             throw new InvalidOperationException("Windows did not save the privacy setup policy.");
         }
+
+        using var logon = Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System")
+            ?? throw new InvalidOperationException("Could not open the Windows first-sign-in animation policy.");
+        logon.SetValue("EnableFirstLogonAnimation", 0, RegistryValueKind.DWord);
+        if (logon.GetValue("EnableFirstLogonAnimation") is not int animation || animation != 0)
+        {
+            throw new InvalidOperationException("Windows did not save the first-sign-in animation policy.");
+        }
     }
 }

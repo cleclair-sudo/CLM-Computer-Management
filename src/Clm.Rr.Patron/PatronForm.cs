@@ -33,6 +33,15 @@ internal sealed class PatronForm : Form
     };
     private readonly Button refresh = new() { Text = "Check connection", AutoSize = true, Tag = "secondary" };
     private readonly Button staffLogin = new() { Text = "Staff Login", AutoSize = true, Tag = "secondary" };
+    private readonly ProgressBar preparing = new()
+    {
+        Width = 320,
+        Height = 14,
+        Style = ProgressBarStyle.Marquee,
+        MarqueeAnimationSpeed = 35,
+        Visible = false,
+        Margin = new Padding(3, 12, 3, 8)
+    };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private readonly Panel box = new() { Size = new Size(400, 420), BackColor = SystemColors.Control, AutoScroll = true };
     private TimeSpan? remainingAtUpdate;
@@ -52,7 +61,7 @@ internal sealed class PatronForm : Form
         TopMost = true;
         ControlBox = false;
         ShowInTaskbar = false;
-        BackColor = SystemInformation.HighContrast ? SystemColors.Desktop : Color.FromArgb(21, 44, 57);
+        BackColor = SystemInformation.HighContrast ? SystemColors.Desktop : Color.Black;
 
         var layout = new TableLayoutPanel
         {
@@ -65,6 +74,7 @@ internal sealed class PatronForm : Form
         layout.Controls.Add(remaining);
         layout.Controls.Add(message);
         layout.Controls.Add(warning);
+        layout.Controls.Add(preparing);
         login.Controls.Add(usernameLabel);
         login.Controls.Add(username);
         login.Controls.Add(passcodeLabel);
@@ -206,12 +216,19 @@ internal sealed class PatronForm : Form
 
     private async Task EndAsync()
     {
+        if (busy || ending)
+        {
+            return;
+        }
+
         var answer = MessageBox.Show(this,
-            "End your session and sign out of Windows? The agent will try to remove the guest profile. Files saved elsewhere may remain.",
+            "End your session? The agent will close supported apps, delete selected guest files and browser data, then sign out of Windows. Other data may remain.",
             Text,
             MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer == DialogResult.Yes)
         {
+            ShowPreparingScreen();
+            Refresh();
             await SendAsync(new PatronRequest(Guid.NewGuid(), "end", null, null), true);
         }
     }
@@ -249,11 +266,21 @@ internal sealed class PatronForm : Form
         }
         catch (AgentConnectionException ex)
         {
+            if (request.Action == "end")
+            {
+                ShowSessionControls();
+                end.Visible = true;
+                end.Enabled = !ex.RequestSent;
+            }
+
             message.Text = changingSession && ex.RequestSent
                 ? "The request could not be confirmed. Please ask staff for help."
                 : "The session service is unavailable. Please ask staff for help.";
             message.Text += $"\nDiagnostic: {ex.Diagnostic}";
-            end.Enabled = false;
+            if (request.Action != "end")
+            {
+                end.Enabled = false;
+            }
         }
         finally
         {
@@ -283,13 +310,9 @@ internal sealed class PatronForm : Form
         if (response.State == "ending")
         {
             ending = true;
-            login.Visible = false;
-            ShowLoginScreen();
             remainingAtUpdate = null;
             remaining.Text = "";
-            end.Enabled = false;
-            end.Visible = false;
-            message.Text = response.Message ?? "Your session is ending.";
+            ShowPreparingScreen();
             return;
         }
 
@@ -318,6 +341,10 @@ internal sealed class PatronForm : Form
     private void ShowLoginScreen()
     {
         showingDesktop = false;
+        preparing.Visible = false;
+        refresh.Visible = true;
+        staffLogin.Visible = true;
+        warning.Visible = true;
         box.Dock = DockStyle.None;
         box.Size = new Size(400, 420);
         title.Text = "Welcome to the library";
@@ -334,12 +361,31 @@ internal sealed class PatronForm : Form
         }
 
         showingDesktop = true;
+        preparing.Visible = false;
+        refresh.Visible = true;
+        staffLogin.Visible = true;
+        warning.Visible = true;
         FormBorderStyle = FormBorderStyle.FixedToolWindow;
         Size = new Size(380, 270);
         var area = Screen.PrimaryScreen?.WorkingArea ?? Screen.GetWorkingArea(this);
         Location = new Point(area.Right - Width, area.Bottom - Height);
         box.Dock = DockStyle.Fill;
         title.Text = "Your session";
+    }
+
+    private void ShowPreparingScreen()
+    {
+        ShowLoginScreen();
+        login.Visible = false;
+        refresh.Visible = false;
+        staffLogin.Visible = false;
+        warning.Visible = false;
+        end.Enabled = false;
+        end.Visible = false;
+        title.Text = "Getting the computer ready";
+        message.Text = "Please wait while we reset this computer. Patron privacy and security is extremely important to us. "
+            + "If this takes more than 45 seconds, please notify staff.";
+        preparing.Visible = true;
     }
 
     private void CenterBox()

@@ -79,6 +79,7 @@ internal static class PatronEndpoints
         }
         routes.MapGet("/settings", (DashboardStore store) =>
             Results.Ok(new PatronSignInSettings(store.GetPatronSignInMode())));
+        routes.MapGet("/cleanup", (DashboardStore store) => Results.Ok(store.GetPatronCleanup()));
         routes.MapGet("/blocklist", (DashboardStore store) =>
         {
             try

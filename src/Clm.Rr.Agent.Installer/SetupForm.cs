@@ -10,6 +10,13 @@ internal sealed class SetupForm : Form
     private readonly TextBox workstation = new() { Dock = DockStyle.Fill };
     private readonly TextBox key = new() { Dock = DockStyle.Fill, UseSystemPasswordChar = true };
     private readonly Button install = new() { Text = "Install or update connection", AutoSize = true };
+    private readonly CheckBox automaticSignIn = new()
+    {
+        Text = "I approve automatic guest sign-in and a setup-managed Windows password, and have a separate Windows administrator account for recovery.",
+        AutoSize = true,
+        MaximumSize = new Size(540, 0),
+        Margin = new Padding(3, 12, 3, 8)
+    };
     private readonly Label keyLabel;
     private string? savedUrl;
     private Guid savedWorkstation;
@@ -41,7 +48,7 @@ internal sealed class SetupForm : Form
         });
         layout.Controls.Add(new Label
         {
-            Text = "The library sign-in screen starts in LIBRARY GUEST. Setup does not change its Windows password.",
+            Text = "Setup manages the LIBRARY GUEST Windows password. The experimental reset deletes guest files and browser data while keeping the Windows profile. Keep a separate administrator account for recovery.",
             AutoSize = true,
             MaximumSize = new Size(540, 0)
         });
@@ -63,6 +70,7 @@ internal sealed class SetupForm : Form
             AutoSize = true,
             MaximumSize = new Size(540, 0)
         });
+        layout.Controls.Add(automaticSignIn);
         var footer = new FlowLayoutPanel
         {
             Dock = DockStyle.Bottom,
@@ -115,18 +123,34 @@ internal sealed class SetupForm : Form
 
     private void InstallClick(object? sender, EventArgs e)
     {
+        if (!automaticSignIn.Checked)
+        {
+            MessageBox.Show(this, "Confirm automatic guest sign-in and administrator recovery before installing.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
         if (!Guid.TryParse(workstation.Text.Trim(), out var id))
         {
             MessageBox.Show(this, "Enter a valid workstation ID.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
 
+        var consent = MessageBox.Show(this,
+            "The experimental reset permanently deletes the contents of directories chosen in the dashboard. Defaults include the guest's Desktop, Documents, Downloads, Pictures, Music, Videos, Chrome and Edge data, recent items, and Office unsaved files. Other patron data may remain. Office sign-in may be retained or lost. Use only a disposable test computer without cloud sync. Continue?",
+            Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (consent != DialogResult.Yes)
+        {
+            return;
+        }
+
         try
         {
-            var guest = GuestAccount.Find();
-            if (GuestSessions.Find().Length != 0)
+            var guest = GuestLogonSetup.Check();
+            if (File.Exists(AgentConfig.CleanupStatePath))
             {
-                throw new InvalidOperationException("Sign out LIBRARY GUEST before updating the agent.");
+                throw new InvalidOperationException(
+                    "A previous guest cleanup is pending. Resolve it before updating the agent.");
             }
 
             install.Enabled = false;
@@ -192,6 +216,7 @@ internal sealed class SetupForm : Form
                     throw new InvalidOperationException(
                         $"Agent files or settings may already have changed, but guest Windows policy setup failed: {ex.Message}", ex);
                 }
+                GuestLogonSetup.Install(guest);
                 AgentInstaller.EnsureServiceRunning();
                 try
                 {
@@ -216,13 +241,14 @@ internal sealed class SetupForm : Form
                 : "Agent installed and the service start was requested.";
             message += " Check the dashboard for connection status. The tray icon appears after you sign in again; "
                 + "you can also open Clm.Rr.Agent.Tray.exe from the CLM-RR Agent program folder. "
-                + "The library sign-in screen starts when LIBRARY GUEST signs in.";
+                + "Restart Windows once to reload the library sign-in component. It automatically signs into LIBRARY GUEST "
+                + "only after profile cleanup and dashboard recovery succeed. Hold Shift at Windows sign-in to use your administrator account.";
             MessageBox.Show(this, message,
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
             Close();
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
-            or IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
+            or IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception
             or System.ServiceProcess.TimeoutException or System.Security.Cryptography.CryptographicException
             or System.Security.SecurityException or System.Runtime.InteropServices.COMException or JsonException)
         {

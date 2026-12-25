@@ -7,6 +7,8 @@ namespace Clm.Rr.Agent;
 
 internal sealed record GuestCredential(string Sid, string Password);
 
+internal sealed class GuestCredentialMismatchException(string message) : InvalidOperationException(message);
+
 internal static class GuestCredentialStore
 {
     private static readonly string PathName = Path.Combine(
@@ -29,7 +31,7 @@ internal static class GuestCredentialStore
         key.SetValue("PatronEnabled", 1, RegistryValueKind.DWord);
     }
 
-    public static void Create(GuestCredential credential)
+    public static void Create(GuestCredential credential, bool replace = false)
     {
         var plain = JsonSerializer.SerializeToUtf8Bytes(credential);
         try
@@ -44,7 +46,12 @@ internal static class GuestCredentialStore
                     file.Flush(flushToDisk: true);
                 }
 
-                File.Move(temp, PathName);
+                if (replace && (File.GetAttributes(PathName) & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException("The guest credential cannot be a symbolic link.");
+                }
+
+                File.Move(temp, PathName, overwrite: replace);
             }
             finally
             {
@@ -82,7 +89,7 @@ internal static class GuestCredentialStore
                 || !expected.Equals(new SecurityIdentifier(guest.Sid))
                 || guest.Password.Length is < 24 or > 127)
             {
-                throw new InvalidDataException("The guest credential does not match the local account.");
+                throw new GuestCredentialMismatchException("The saved guest credential does not match the local account or password requirements.");
             }
 
             return guest;

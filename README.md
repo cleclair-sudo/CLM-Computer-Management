@@ -15,6 +15,9 @@ cost-free devices, technology education, digital training, and internet
 support. The dashboard's **About** page includes
 [Donate to SMTI](https://www.zeffy.com/en-US/donation-form/donate-to-support-access-to-technology).
 
+The [documentation site](docs/index.md) covers setup, dashboard use,
+workstations, privacy, printing, and troubleshooting.
+
 The experimental patron screen starts after Windows sign-in to the existing
 local, non-administrator `LIBRARY GUEST` account. Depending on the dashboard
 setting, it accepts a username, a six-digit passcode, or both. Before
@@ -35,15 +38,16 @@ The agent grants the guest account limited process and token query access so
 the screen can verify that the connected pipe server runs as LocalSystem; it
 does not grant token duplication or impersonation rights.
 
-Earlier installers could change the guest account's password. The current
-installer leaves it unchanged and does not remove any earlier Windows sign-in
-provider or managed credential.
-After a patron session, the agent attempts to delete the local `LIBRARY GUEST`
-Windows profile. The Windows account, SID, and password are preserved. After
-verifying the old profile is gone, the agent automatically creates a fresh
-Windows profile before re-enabling the account. Staff do not need to re-add
-LIBRARY GUEST or manually create its profile between patrons.
-Cleanup is experimental and unvalidated.
+The Windows installer configures a generated, managed password for the
+existing non-administrator LIBRARY GUEST account and stores it with machine
+DPAPI protection in the restricted agent data directory. A Windows credential
+provider uses a LocalSystem-only pipe to return to this account automatically;
+it does not collect patron usernames/passcodes. Those are entered only on
+the patron screen after Windows signs in. A separate Windows administrator
+account must remain available for recovery.
+After a patron session, the agent attempts to empty the dashboard-selected
+guest directories and retains the `LIBRARY GUEST` profile. Cleanup is
+experimental and unvalidated; it does not guarantee patron privacy.
 The patron sign-in screen waits for the dashboard's current sign-in mode
 before allowing entry. Username-only mode hides the passcode field and sends
 no passcode; passcode-only mode hides the username field. Sign-in-screen
@@ -53,17 +57,40 @@ silently assuming that both fields are required.
 Files outside that profile, including shared folders, other drives, USB
 devices, network storage, backups, system logs, and online accounts, are not
 removed. This is not secure erasure.
+See [application cleanup and limitations](docs/app-cleanup.md) for the
+dashboard directory settings, Office, browser data, and important limitations.
 
-Before granting a patron session, the agent records a pending cleanup and
-temporarily disables the guest account. It signs out the guest and waits for
-Windows to unload the profile before deleting it. When installed with the
-Windows installer, a separate scheduled task retries cleanup if the agent is
-stopped; it does not interrupt a logged-in guest. The account is re-enabled
-only after deletion and fresh-profile creation succeed. A durable cleanup
-stage lets the agent or scheduled task resume profile creation after a restart
-without deleting the replacement again. Existing pending cleanup records are
-supported. Failures are recorded in the agent log and block
-further CLM sign-ins until recovery.
+Before granting a patron session, the agent records the selected cleanup
+directories and temporarily disables the guest account. Cleanup runs under
+the guest identity before Windows sign-out. A scheduled task can finish
+recovery after successful cleanup. Failures or an early sign-out leave the
+guest disabled and require administrator review. Existing pending
+profile-deletion resets must be resolved before upgrading.
+The patron screen displays **Getting the computer ready** with a loading bar
+on a black background before sign-out. The Windows library sign-in tile shows
+a library icon and asks patrons to notify staff if the reset takes more than
+45 seconds. It remains unavailable while cleanup is
+pending. Cleanup retries every two seconds while the agent runs; the tile
+checks readiness every second. Once local cleanup and dashboard recovery
+succeed, Windows automatically signs into LIBRARY GUEST and its scheduled task
+opens the patron screen. There is no fixed reset duration.
+Failures leave guest access blocked and are logged, not treated as a successful
+reset. This automatic Windows sign-in flow has not been runtime-validated.
+On Windows Pro, Windows controls the sign-out and sign-in screens; its own
+background, account list, or transition screens may still appear. The
+loading screen cannot remain visible through Windows sign-out, and normal
+Windows sign-in options remain available for administrator recovery.
+Hold **Shift** at the Windows sign-in screen to pause automatic guest sign-in
+for that sign-in screen and select the separate administrator account; releasing
+Shift does not resume automatic sign-in while that LogonUI process remains open.
+If Windows rejects the managed
+credential, automatic attempts stop until the service restarts; review the
+agent log and rerun setup from the administrator account first.
+When setup finds a saved guest credential for a different account or an
+unsupported password length, it replaces that credential with a new managed
+password while the agent is stopped. It does not erase pending cleanup state.
+If that state names a different account, setup stops for administrator review
+instead of assuming the previous guest data was removed.
 If cleanup remains pending, an administrator must inspect the log and resolve
 the cause; do not manually delete the cleanup state or re-enable the account
 before verifying the profile. Cleanup refuses nonstandard guest profile
@@ -406,6 +433,7 @@ To create the standalone installer, use a Windows computer with the .NET 10 SDK.
 Run these commands from the project directory:
 
 ```powershell
+msbuild src\Clm.Rr.WindowsLogon\Clm.Rr.WindowsLogon.vcxproj /p:Configuration=Release /p:Platform=x64
 dotnet publish src\Clm.Rr.Agent -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-single
 dotnet publish src\Clm.Rr.Agent.Tray -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-agent-tray
 dotnet publish src\Clm.Rr.Patron -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o build-patron-preview
@@ -419,6 +447,8 @@ trusted, choose **Install trusted authority** and select its public
 channel, enter it, and confirm the machine-wide trust prompt. This trust
 remains even if agent installation is cancelled or fails. Then enter the
 HTTPS URL, workstation ID, and one-time agent key.
+Confirm the automatic sign-in, managed guest password, and separate
+administrator recovery checkbox before installing.
 
 The installer copies the agent under Program Files and creates an automatic
 LocalSystem service. On updates, setup fills in the saved HTTPS URL and
@@ -440,22 +470,29 @@ The installer also sets up staff tray controls if they are not already
 installed. On updates, it stops the installed CLM agent, tray, and patron
 executables before replacing them. After a successful update it removes leftover
 CLM setup temporary files and backups from the installation folder, while keeping
-configuration, passwords, logs, and Windows profiles except for pending guest
-profile cleanup. It does not remove an
+configuration, passwords, logs, and Windows profiles. It does not remove an
 earlier Windows sign-in provider. Staff controls use dashboard Admin credentials
 instead of a separate local staff password. The tray icon
 appears after the next Windows sign-in, or you can open
 `C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.Tray.exe` directly.
 
 Setup configures the patron screen to run when `LIBRARY GUEST` signs in. It
-does not change the guest password or remove a Windows sign-in provider or
-managed password installed by an earlier version. The screen and session flow
+also installs/updates the CLM Windows sign-in provider and configures the managed
+guest password for automatic return after cleanup. Existing Windows autologon
+must be disabled before installation; the installer refuses to combine it with
+the CLM sign-in provider. Install while LIBRARY GUEST is signed out and restart
+Windows once to reload sign-in components. The screen and session flow
 and cleanup flow are unvalidated, and desktop lockdown is not implemented.
 Setup also enables the machine-wide Windows **Don't launch privacy settings
 experience on user logon** policy (`DisablePrivacyExperience`). On supported
 Windows editions, fresh profiles skip that privacy setup screen. This does not
 choose location-service permissions or suppress every Windows/app first-run
-prompt; managed policies can override it.
+prompt; managed policies can override it. Setup also disables the machine-wide
+**Show first sign-in animation** policy (`EnableFirstLogonAnimation = 0`) so
+fresh guest profiles do not show the animated "Hi" / "Just a few minutes"
+sequence. Windows still initializes each fresh profile before launching the
+patron screen; suppressing the animation does not guarantee an instant sign-in.
+Install the update while LIBRARY GUEST is signed out for the next sign-in.
 
 Use the Services console or `Get-Service CLMRRAgent` to inspect its status.
 Do not install the service on a public workstation as a security control.

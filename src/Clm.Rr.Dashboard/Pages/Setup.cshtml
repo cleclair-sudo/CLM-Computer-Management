@@ -30,10 +30,29 @@
     <a href="#settings-appearance">Appearance</a>
     <a href="#settings-apps">Blocked apps</a>
     <a href="#settings-patrons">Patron access</a>
+    <a href="#settings-cleanup">Patron cleanup</a>
     <a href="#settings-hours">Library hours</a>
     <a href="#settings-printing">Printing</a>
     <a asp-page="/Rooms">Rooms &amp; maps</a>
 </nav>
+<div id="settings-cleanup" data-section-panel>
+<section class="card">
+    <h2>Patron cleanup</h2>
+    <p>Enter one directory per line, relative to the guest Windows profile. For example:
+        <code>AppData\Local\ExampleApp\Cache</code>. All contents of each directory are deleted,
+        including library files and settings. Changes apply to new sessions on updated agents.</p>
+    <div class="notice notice-info">
+        Experimental and untested. Only paths inside the guest profile are supported; links and redirected
+        folders stop cleanup. Other applications, cloud accounts, clipboard history and files outside the
+        listed directories may retain patron data. Choosing an Office identity folder can remove sign-in.
+    </div>
+    <form method="post" asp-page-handler="PatronCleanup" class="stack">
+        <label for="cleanup-directories">Directories to empty</label>
+        <textarea id="cleanup-directories" name="directories" rows="12" maxlength="12000" required>@string.Join("\n", Model.CleanupDirectories)</textarea>
+        <button class="button button-primary" type="submit">Save cleanup directories</button>
+    </form>
+</section>
+</div>
 <div id="settings-printing" data-section-panel>
 <section class="card">
     <h2>Print pricing</h2>

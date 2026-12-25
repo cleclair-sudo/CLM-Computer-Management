@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="{{ page.description | default: site.description | escape }}">
+  <title>{{ page.title | escape }} | {{ site.title | escape }}</title>
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}">
+</head>
+<body>
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <span class="brand-mark" aria-hidden="true">CLM</span>
+        <span>Computer Management <small>Documentation</small></span>
+      </a>
+      <a class="repo-link" href="https://github.com/cleclair-sudo/CLM-Computer-Management">GitHub repository <span aria-hidden="true">&rarr;</span></a>
+    </div>
+  </header>
+  <div class="site-shell">
+    <nav class="sidebar" aria-label="Documentation">
+      <p class="nav-label">GET STARTED</p>
+      <a href="{{ '/' | relative_url }}" {% if page.url == '/' %}aria-current="page"{% endif %}>Overview</a>
+      <a href="{{ '/getting-started.html' | relative_url }}" {% if page.url == '/getting-started.html' %}aria-current="page"{% endif %}>Getting started</a>
+      <p class="nav-label">USING CLM</p>
+      <a href="{{ '/dashboard.html' | relative_url }}" {% if page.url == '/dashboard.html' %}aria-current="page"{% endif %}>Dashboard &amp; staff</a>
+      <a href="{{ '/workstations.html' | relative_url }}" {% if page.url == '/workstations.html' %}aria-current="page"{% endif %}>Workstation agent</a>
+      <a href="{{ '/sessions.html' | relative_url }}" {% if page.url == '/sessions.html' %}aria-current="page"{% endif %}>Patron sessions</a>
+      <a href="{{ '/app-cleanup.html' | relative_url }}" {% if page.url == '/app-cleanup.html' %}aria-current="page"{% endif %}>Privacy &amp; app cleanup</a>
+      <a href="{{ '/printing.html' | relative_url }}" {% if page.url == '/printing.html' %}aria-current="page"{% endif %}>Printing</a>
+      <p class="nav-label">ADMINISTRATION</p>
+      <a href="{{ '/security.html' | relative_url }}" {% if page.url == '/security.html' %}aria-current="page"{% endif %}>Security &amp; data</a>
+      <a href="{{ '/troubleshooting.html' | relative_url }}" {% if page.url == '/troubleshooting.html' %}aria-current="page"{% endif %}>Troubleshooting</a>
+      <a href="{{ '/publishing.html' | relative_url }}" {% if page.url == '/publishing.html' %}aria-current="page"{% endif %}>Publishing these docs</a>
+    </nav>
+    <main id="content" class="content">
+      <div class="warning" role="note">
+        <strong>Experimental software.</strong> Patron sign-in, cleanup, printing, and workstation controls
+        have not been validated. Do not rely on them to protect public computers or patron data.
+      </div>
+      {{ content }}
+      <footer>
+        <span>CLM-RR &middot; Southern Maine Technology Initiative</span>
+        <a href="https://github.com/cleclair-sudo/CLM-Computer-Management">View source on GitHub</a>
+      </footer>
+    </main>
+  </div>
+</body>
+</html>

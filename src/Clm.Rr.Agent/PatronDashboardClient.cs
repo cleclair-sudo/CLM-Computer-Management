@@ -100,6 +100,16 @@ internal sealed class PatronDashboardClient : IDisposable
         return settings.SignInMode;
     }
 
+    public async Task<string[]> CleanupDirectoriesAsync(CancellationToken cancellationToken)
+    {
+        using var response = await client.GetAsync(new Uri(endpoint, "cleanup"), cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var settings = await response.Content.ReadFromJsonAsync<PatronCleanupSettings>(cancellationToken)
+            ?? throw new InvalidDataException("The dashboard returned empty cleanup settings.");
+        PatronCleanup.Validate(settings.Directories);
+        return settings.Directories;
+    }
+
     public Task<PatronSessionResult?> StartAsync(Guid id, CancellationToken cancellationToken)
     {
         return SendAsync("start", new PatronSessionRequest(id), cancellationToken);

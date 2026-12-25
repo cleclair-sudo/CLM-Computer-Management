@@ -2,6 +2,25 @@ using Clm.Rr.Agent;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 
+if (args.Length == 1 && args[0].Equals("inspect-cleanup", StringComparison.OrdinalIgnoreCase))
+{
+    try
+    {
+        if (!SameProfileInspection.Inspect())
+        {
+            Environment.ExitCode = 1;
+        }
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+        or System.ComponentModel.Win32Exception or System.Security.SecurityException or ArgumentException)
+    {
+        Console.Error.WriteLine($"Cleanup inspection could not finish: {ex.Message}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
 if (args.Length == 1 && args[0].Equals("cleanup", StringComparison.OrdinalIgnoreCase))
 {
     try
@@ -40,7 +59,7 @@ if (args.Length == 1 && args[0].Equals("setup", StringComparison.OrdinalIgnoreCa
 
 if (args.Length != 0)
 {
-    throw new ArgumentException("Run without arguments, or use 'setup' or 'cleanup'.");
+    throw new ArgumentException("Run without arguments, or use 'setup', 'cleanup', or 'inspect-cleanup'.");
 }
 
 var builder = Host.CreateApplicationBuilder(args);

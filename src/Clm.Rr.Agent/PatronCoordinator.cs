@@ -6,6 +6,9 @@ namespace Clm.Rr.Agent;
 
 internal sealed class PatronCoordinator : BackgroundService
 {
+    private const string ResetMessage =
+        "Please wait while we reset this computer. Patron privacy and security is extremely important to us. "
+        + "If this takes more than 45 seconds, please notify staff.";
     private readonly object gate = new();
     private readonly TimeProvider clock = TimeProvider.System;
     private PatronDashboardClient? dashboard;
@@ -15,6 +18,7 @@ internal sealed class PatronCoordinator : BackgroundService
     private bool busy;
     private string signInMode = "both";
     private PrintManager? printing;
+    private bool windowsSignInFailed;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -30,7 +34,8 @@ internal sealed class PatronCoordinator : BackgroundService
             var tasks = new[]
             {
                 GuardAsync(shutdown.Token), RecoverAsync(shutdown.Token),
-                PollAsync(shutdown.Token), pipe.RunAsync(shutdown.Token)
+                PollAsync(shutdown.Token), pipe.RunAsync(shutdown.Token),
+                new WindowsLogonPipe(this).RunAsync(shutdown.Token)
             };
             try
             {
@@ -114,10 +119,12 @@ internal sealed class PatronCoordinator : BackgroundService
 
             try
             {
-                GuestProfileCleanup.Begin(windowsSession);
+                var directories = await dashboard.CleanupDirectoriesAsync(cancellationToken);
+                GuestProfileCleanup.Begin(windowsSession, directories);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
-                or Win32Exception or System.Security.SecurityException or ArgumentException)
+                or Win32Exception or System.Security.SecurityException or ArgumentException or HttpRequestException
+                or System.Text.Json.JsonException or TaskCanceledException)
             {
                 AgentWorker.Log($"Could not prepare guest profile cleanup: {ex.Message}");
                 return new PatronResponse("unavailable",
@@ -159,6 +166,11 @@ internal sealed class PatronCoordinator : BackgroundService
     {
         lock (gate)
         {
+            if (active is not null && active.WindowsSession == windowsSession && active.EndRequested)
+            {
+                return new PatronResponse("ending", ResetMessage, null);
+            }
+
             if (active is null || active.WindowsSession != windowsSession || active.EndRequested)
             {
                 return ready && active is null
@@ -170,7 +182,7 @@ internal sealed class PatronCoordinator : BackgroundService
             if (action == "end")
             {
                 active.EndRequested = true;
-                return new PatronResponse("ending", "Your session is ending.", null);
+                return new PatronResponse("ending", ResetMessage, null);
             }
 
             if (action != "status")
@@ -181,6 +193,32 @@ internal sealed class PatronCoordinator : BackgroundService
             return new PatronResponse("active", null, active.Lease.ServerExpiry,
                 Math.Max(0, active.Lease.Remaining().TotalSeconds));
         }
+    }
+
+    public GuestCredential? WindowsSignIn(bool includePassword)
+    {
+        lock (gate)
+        {
+            if (!ready || busy || active is not null || windowsSignInFailed
+                || !GuestCredentialStore.IsConfigured || GuestSessions.Find().Length != 0
+                || File.Exists(AgentConfig.CleanupStatePath))
+            {
+                return null;
+            }
+
+            return includePassword ? GuestCredentialStore.Load() : new GuestCredential("", "");
+        }
+    }
+
+    public void WindowsSignInFailed(uint status, uint substatus)
+    {
+        lock (gate)
+        {
+            windowsSignInFailed = true;
+            ready = false;
+        }
+        AgentWorker.Log($"Automatic Windows sign-in failed (status 0x{status:X8}, substatus 0x{substatus:X8}). "
+            + "Use the administrator sign-in to review guest credentials and restart the service.");
     }
 
     public async Task<PatronResponse> PrintRequestAsync(int windowsSession, PatronRequest request, CancellationToken token)
@@ -253,7 +291,6 @@ internal sealed class PatronCoordinator : BackgroundService
             {
                 var sessions = GuestSessions.Find();
                 ActiveSession? current;
-                bool ending;
                 lock (gate)
                 {
                     current = active;
@@ -274,21 +311,11 @@ internal sealed class PatronCoordinator : BackgroundService
                         }
                     }
 
-                    ending = current?.EndRequested ?? true;
-                }
-
-                foreach (var session in sessions)
-                {
-                    if (current is not null && ending && session == current.WindowsSession)
-                    {
-                        GuestSessions.LogOff(session);
-                    }
                 }
 
                 lock (gate)
                 {
-                    if (current is not null && ReferenceEquals(active, current) && current.EndRequested
-                        && !sessions.Contains(current.WindowsSession))
+                    if (current is not null && ReferenceEquals(active, current) && current.EndRequested)
                     {
                         unstarted = current.SeenGuest ? null : current.Lease.SessionId;
                         active = null;
@@ -321,12 +348,12 @@ internal sealed class PatronCoordinator : BackgroundService
 
     private async Task RecoverAsync(CancellationToken cancellationToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
         do
         {
             lock (gate)
             {
-                if (ready || busy || active is not null)
+                if (ready || busy || active is not null || windowsSignInFailed)
                 {
                     continue;
                 }
@@ -372,7 +399,8 @@ internal sealed class PatronCoordinator : BackgroundService
             catch (Exception ex) when (ex is HttpRequestException or IOException
                 or InvalidOperationException or Win32Exception or TaskCanceledException
                 or UnauthorizedAccessException or System.Security.SecurityException
-                or System.Text.Json.JsonException or ArgumentException)
+                or System.Text.Json.JsonException or ArgumentException or OverflowException
+                or NotSupportedException or DllNotFoundException or EntryPointNotFoundException)
             {
                 AgentWorker.Log($"Patron session recovery is waiting: {ex.Message}");
             }

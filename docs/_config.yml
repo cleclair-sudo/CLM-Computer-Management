@@ -1,0 +1,7 @@
+title: CLM Computer Management
+description: Documentation for the CLM-RR library workstation management project.
+baseurl: /CLM-Computer-Management
+url: https://cleclair-sudo.github.io
+markdown: kramdown
+exclude:
+  - README.md

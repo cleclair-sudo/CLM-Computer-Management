@@ -1,0 +1,32 @@
+---
+layout: default
+title: Patron sessions
+---
+
+# Patron sessions
+
+The patron screen runs in the local `LIBRARY GUEST` Windows account. Depending
+on the dashboard setting, a patron enters a username, a six-digit passcode,
+or both. The dashboard checks configured hours and session availability.
+
+During a session, the patron can use the desktop and select **Exit**. The
+agent also handles session expiration and dashboard logoff requests.
+These paths have not been validated. The screen and shortcut suppression are
+bypassable and are not a Windows lockdown.
+
+## Experimental reset
+
+Before granting a session, the agent records the dashboard cleanup directories
+and temporarily disables guest sign-in. When the session ends, it attempts to
+clean those directories in the guest session, then signs out and retains the
+Windows profile. It re-enables the account after cleanup and sign-out.
+
+A scheduled task can complete a successful cleanup after sign-out. If cleanup
+fails or the session ends before cleanup succeeds, the guest remains disabled
+and an administrator must review the agent log and recovery state. Do not
+delete the state or re-enable the account without investigating. An old
+pending profile-deletion reset also requires review before upgrading.
+
+Office sign-in may survive but is not guaranteed. This reset has not been
+runtime-tested and does not guarantee patron privacy. See
+[Privacy and app cleanup](app-cleanup.html) for its scope and limitations.

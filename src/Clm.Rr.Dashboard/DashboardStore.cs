@@ -62,7 +62,8 @@ public sealed record DashboardData(
     int PrintPriceCents = 30,
     PrintJobCharge[]? PrintJobs = null,
     bool CountDuplexAsTwoPages = false,
-    DateOnly? LastPrintClosingReset = null);
+    DateOnly? LastPrintClosingReset = null,
+    string[]? PatronCleanupDirectories = null);
 
 public sealed partial class DashboardStore : IDisposable
 {
@@ -260,6 +261,8 @@ public sealed partial class DashboardStore : IDisposable
                     Apps = (InventoryApp[])item.Apps.Clone()
                 }).ToArray(),
                 AppBlocklist = data.AppBlocklist is null ? null : (string[])data.AppBlocklist.Clone(),
+                PatronCleanupDirectories = data.PatronCleanupDirectories is null
+                    ? null : (string[])data.PatronCleanupDirectories.Clone(),
                 BlockedApps = data.BlockedApps is null ? null : (BlockedApp[])data.BlockedApps.Clone(),
                 Rooms = data.Rooms is null ? null : (RoomMap[])data.Rooms.Clone(),
                 PrintJobs = data.PrintJobs is null ? null : (PrintJobCharge[])data.PrintJobs.Clone(),

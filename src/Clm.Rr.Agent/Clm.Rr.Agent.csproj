@@ -7,6 +7,10 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Clm.Rr.WindowsUi\GuestTaskManagerPolicy.cs" Link="GuestTaskManagerPolicy.cs" />
+    <Compile Include="..\Clm.Rr.SameProfilePrototype\GuestProfile.cs" Link="SameProfile\GuestProfile.cs" />
+    <Compile Include="..\Clm.Rr.SameProfilePrototype\HandleCleaner.cs" Link="SameProfile\HandleCleaner.cs" />
+    <Compile Include="..\Clm.Rr.SameProfilePrototype\MachineSafety.cs" Link="SameProfile\MachineSafety.cs" />
+    <Compile Include="..\Clm.Rr.SameProfilePrototype\PrototypeReset.cs" Link="SameProfile\PrototypeReset.cs" />
     <ProjectReference Include="..\Clm.Rr.Core\Clm.Rr.Core.csproj" />
   </ItemGroup>
   <ItemGroup>

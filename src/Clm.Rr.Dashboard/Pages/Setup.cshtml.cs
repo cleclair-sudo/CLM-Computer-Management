@@ -19,6 +19,7 @@ public sealed class SetupModel(DashboardStore store) : PageModel
     public PublicLogin[] PublicLogins { get; private set; } = [];
     public DashboardPreferences Preferences { get; private set; } = null!;
     public string PatronSignInMode { get; private set; } = "both";
+    public string[] CleanupDirectories { get; private set; } = [];
     public AppOption[] AppOptions { get; private set; } = [];
     public HashSet<Guid> DuplicatePasscodes { get; private set; } = [];
     [BindProperty(SupportsGet = true)]
@@ -41,6 +42,7 @@ public sealed class SetupModel(DashboardStore store) : PageModel
             .SelectMany(group => group.Select(item => item.Id)).ToHashSet();
         Preferences = store.GetPreferences();
         PatronSignInMode = store.GetPatronSignInMode();
+        CleanupDirectories = store.GetPatronCleanup().Directories;
         AppOptions = GetAppOptions(data);
         Weekly = Hours?.Weekly ?? Enum.GetValues<DayOfWeek>()
             .Select(day => new WeeklyHours(day, new OpenWindow(true, new TimeOnly(9, 0), new TimeOnly(17, 0))))
@@ -202,6 +204,23 @@ public sealed class SetupModel(DashboardStore store) : PageModel
             TempData["Message"] = "Patron sign-in mode saved. Workstations may take up to 15 seconds to update.";
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            TempData["Error"] = ex.Message;
+        }
+
+        return RedirectToPage();
+    }
+
+    public IActionResult OnPostPatronCleanup(string? directories)
+    {
+        try
+        {
+            var paths = (directories ?? "").Split(['\r', '\n'],
+                StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            store.SetPatronCleanup(paths);
+            TempData["Message"] = "Cleanup directories saved. New patron sessions use these settings.";
+        }
+        catch (ArgumentException ex)
         {
             TempData["Error"] = ex.Message;
         }
