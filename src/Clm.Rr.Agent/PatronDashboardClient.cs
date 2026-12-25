@@ -27,6 +27,28 @@ internal sealed class PatronDashboardClient : IDisposable
         return SendAsync("reserve", new PatronReservationRequest(id, username, passcode), cancellationToken);
     }
 
+    public async Task<bool> AuthenticateStaffAsync(string username, string password, CancellationToken token)
+    {
+        using var response = await client.PostAsJsonAsync(new Uri(endpoint, "staff-login"),
+            new WorkstationStaffLogin(username, password), token);
+        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        {
+            return false;
+        }
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+        {
+            throw new InvalidOperationException("Too many staff login attempts. Wait one minute before trying again.");
+        }
+
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != HttpStatusCode.NoContent)
+        {
+            throw new InvalidDataException("The dashboard returned an unexpected staff login response.");
+        }
+
+        return true;
+    }
+
     public async Task<PrintQuote> PrintAsync(PrintBillingRequest request, string action, CancellationToken token)
     {
         using var response = await client.PostAsJsonAsync(new Uri(endpoint, $"print/{action}"),
@@ -68,11 +90,6 @@ internal sealed class PatronDashboardClient : IDisposable
     public async Task<string> SignInModeAsync(CancellationToken cancellationToken)
     {
         using var response = await client.GetAsync(new Uri(endpoint, "settings"), cancellationToken);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-        {
-            return "both";
-        }
-
         response.EnsureSuccessStatusCode();
         var settings = await response.Content.ReadFromJsonAsync<PatronSignInSettings>(cancellationToken);
         if (settings?.SignInMode is not ("both" or "username" or "passcode"))

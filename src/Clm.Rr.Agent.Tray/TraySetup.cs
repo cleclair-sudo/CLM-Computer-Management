@@ -45,13 +45,6 @@ internal static class TraySetup
             throw new InvalidOperationException("A CLM startup entry already exists. Setup will not overwrite it.");
         }
 
-        var credentials = PasswordForm.CreateCredentials();
-        if (credentials is null)
-        {
-            return false;
-        }
-
-        PasswordStore.Create(credentials);
         try
         {
             var source = Environment.ProcessPath
@@ -63,7 +56,7 @@ internal static class TraySetup
             or InvalidOperationException or System.Security.SecurityException)
         {
             throw new InvalidOperationException(
-                $"Setup did not finish: {ex.Message} A staff password or tray file may have been created; check them before retrying.", ex);
+                $"Setup did not finish: {ex.Message} A tray file or startup entry may have been created; check them before retrying.", ex);
         }
 
         MessageBox.Show("Staff controls are installed. They will appear in the system tray after you next sign in. " +

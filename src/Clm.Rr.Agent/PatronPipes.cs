@@ -78,14 +78,14 @@ internal sealed class PatronPipes(PatronCoordinator coordinator)
                         {
                             result = new PatronResponse("login", "Enter valid sign-in details.", null);
                         }
-                        else if (request.Action is "status" or "print" or "cancel-print")
-                        {
-                            result = await coordinator.PrintRequestAsync(session, request, timeout.Token);
-                        }
                         else
                         {
                             result = await coordinator.SignInAsync(request.Username, request.Passcode, session, timeout.Token);
                         }
+                    }
+                    else if (request.Action is "status" or "print" or "cancel-print")
+                    {
+                        result = await coordinator.PrintRequestAsync(session, request, timeout.Token);
                     }
                     else
                     {

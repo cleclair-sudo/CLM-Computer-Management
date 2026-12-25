@@ -93,11 +93,18 @@ internal sealed class PatronCoordinator : BackgroundService
 
         try
         {
+            var mode = await dashboard!.SignInModeAsync(cancellationToken);
+            lock (gate)
+            {
+                signInMode = mode;
+            }
+
             var id = Guid.NewGuid();
             var reservation = await dashboard!.ReserveAsync(id, username, passcode, cancellationToken);
             if (reservation is null || reservation.SessionId != id || reservation.State != "reserved")
             {
-                return new PatronResponse("login", "Sign-in was not accepted. Check your details or ask staff.", null);
+                return new PatronResponse("login", "Sign-in was not accepted. Check your details or ask staff.", null,
+                    SignInMode: mode);
             }
 
             lock (gate)
@@ -182,11 +189,20 @@ internal sealed class PatronCoordinator : BackgroundService
         lock (gate)
         {
             current = active;
-            if (current is null || current.WindowsSession != windowsSession || current.EndRequested
-                || current.Lease.MustEnd())
+        }
+        if (current is null || current.WindowsSession != windowsSession || current.EndRequested
+            || current.Lease.MustEnd())
+        {
+            if (request.Action == "status")
             {
-                return GuestRequest(windowsSession, request.Action);
+                var mode = await dashboard!.SignInModeAsync(token);
+                lock (gate)
+                {
+                    signInMode = mode;
+                }
             }
+
+            return GuestRequest(windowsSession, request.Action);
         }
         try
         {

@@ -76,7 +76,6 @@ internal static class GuestCleanupStartup
                 new XElement(ns + "Principals",
                     new XElement(ns + "Principal", new XAttribute("id", "System"),
                         new XElement(ns + "UserId", "S-1-5-18"),
-                        new XElement(ns + "LogonType", "ServiceAccount"),
                         new XElement(ns + "RunLevel", "HighestAvailable"))),
                 new XElement(ns + "Settings",
                     new XElement(ns + "MultipleInstancesPolicy", "IgnoreNew"),
@@ -116,7 +115,7 @@ internal static class GuestCleanupStartup
             || principals.Length != 1 || actions.Length != 1 || triggers.Length != 2
             || calendar is null || boot is null || actions[0].Name != ns + "Exec"
             || !IsSystem((string?)principals[0].Element(ns + "UserId"))
-            || (string?)principals[0].Element(ns + "LogonType") != "ServiceAccount"
+            || principals[0].Element(ns + "LogonType") is not null
             || (string?)principals[0].Element(ns + "RunLevel") != "HighestAvailable"
             || (string?)root?.Element(ns + "Actions")?.Attribute("Context") != (string?)principals[0].Attribute("id")
             || !string.Equals((string?)actions[0].Element(ns + "Command"), executable, StringComparison.OrdinalIgnoreCase)

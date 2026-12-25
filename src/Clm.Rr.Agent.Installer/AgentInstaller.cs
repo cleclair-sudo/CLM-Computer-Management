@@ -255,7 +255,7 @@ internal static class AgentInstaller
         using var run = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Run");
         var entry = run?.GetValue("CLM Agent Controls") as string;
         var expected = $"\"{tray}\" --tray";
-        if (File.Exists(tray) && File.Exists(password) && string.Equals(entry, expected, StringComparison.OrdinalIgnoreCase))
+        if (File.Exists(tray) && string.Equals(entry, expected, StringComparison.OrdinalIgnoreCase))
         {
             UpdateTray(tray);
             return;

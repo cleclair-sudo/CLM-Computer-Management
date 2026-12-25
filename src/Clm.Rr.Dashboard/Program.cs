@@ -87,7 +87,8 @@ builder.Services.AddRateLimiter(options =>
     {
         var address = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
         var login = HttpMethods.IsPost(context.Request.Method)
-            && context.Request.Path.StartsWithSegments("/Login", StringComparison.OrdinalIgnoreCase);
+            && (context.Request.Path.StartsWithSegments("/Login", StringComparison.OrdinalIgnoreCase)
+                || context.Request.Path.Equals("/api/workstations/patron/staff-login", StringComparison.OrdinalIgnoreCase));
         var key = $"{address}:{(login ? "login" : "other")}";
         return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
         {

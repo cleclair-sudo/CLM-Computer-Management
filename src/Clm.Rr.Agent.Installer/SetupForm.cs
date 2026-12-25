@@ -183,13 +183,14 @@ internal sealed class SetupForm : Form
                 try
                 {
                     GuestTaskManagerPolicy.EnsureDefault();
+                    GuestPrivacySetup.Install();
                 }
                 catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException
                     or System.ComponentModel.Win32Exception or System.Security.SecurityException
                     or System.Runtime.InteropServices.COMException or InvalidCastException)
                 {
                     throw new InvalidOperationException(
-                        $"Agent files or settings may already have changed, but guest Task Manager policy setup failed: {ex.Message}", ex);
+                        $"Agent files or settings may already have changed, but guest Windows policy setup failed: {ex.Message}", ex);
                 }
                 AgentInstaller.EnsureServiceRunning();
                 try

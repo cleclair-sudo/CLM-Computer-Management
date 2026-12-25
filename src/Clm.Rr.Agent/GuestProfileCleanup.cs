@@ -66,6 +66,13 @@ internal static class GuestProfileCleanup
         {
             if (!Exists(StatePath))
             {
+                var account = GuestAccount.Find();
+                if (GuestSessions.Find().Length == 0 && ReadProfilePath(account.Value) is null)
+                {
+                    EnsureFreshProfile(account);
+                    AgentWorker.Log("Created the missing LIBRARY GUEST profile.");
+                }
+
                 complete = true;
                 return;
             }
@@ -105,32 +112,40 @@ internal static class GuestProfileCleanup
             EnsureNoBackupProfile(guest.Value);
             var registered = ReadProfilePath(guest.Value);
             ValidateProfile(guest.Value, state.ProfilePath, requireDirectory: false);
-            if (registered is null)
+            if (!state.ProfileDeleted)
             {
-                if (Exists(state.ProfilePath))
+                if (registered is null)
                 {
-                    throw new InvalidOperationException(
-                        "The guest profile registration is missing but its directory remains. Administrator review is required.");
+                    if (Exists(state.ProfilePath))
+                    {
+                        throw new InvalidOperationException(
+                            "The guest profile registration is missing but its directory remains. Administrator review is required.");
+                    }
                 }
-            }
-            else
-            {
-                if (!string.Equals(registered, state.ProfilePath, StringComparison.OrdinalIgnoreCase))
+                else
                 {
-                    throw new InvalidOperationException("The guest profile location changed during the session.");
-                }
+                    if (!string.Equals(registered, state.ProfilePath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException("The guest profile location changed during the session.");
+                    }
 
-                if (!DeleteProfile(guest.Value, null, null))
-                {
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not delete the guest profile.");
+                    if (!DeleteProfile(guest.Value, null, null))
+                    {
+                        throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not delete the guest profile.");
+                    }
                 }
 
                 if (ReadProfilePath(guest.Value) is not null || Exists(state.ProfilePath))
                 {
                     throw new InvalidOperationException("Windows did not completely remove the guest profile.");
                 }
+
+                state = state with { ProfileDeleted = true };
+                SaveState(state);
+                AgentWorker.Log("The old guest profile was removed. Creating a fresh LIBRARY GUEST profile.");
             }
 
+            EnsureFreshProfile(guest);
             SetAccountDisabled(guest, false);
             try
             {
@@ -156,6 +171,61 @@ internal static class GuestProfileCleanup
             complete = true;
         });
         return complete;
+    }
+
+    private static void EnsureFreshProfile(SecurityIdentifier guest)
+    {
+        var registered = ReadProfilePath(guest.Value);
+        if (registered is null)
+        {
+            var path = new StringBuilder(32768);
+            var result = CreateProfile(guest.Value, AccountName, path, (uint)path.Capacity);
+            if (result != 0)
+            {
+                throw new InvalidOperationException(
+                    $"Could not create a fresh LIBRARY GUEST profile (Windows error 0x{result:X8}).",
+                    Marshal.GetExceptionForHR(result));
+            }
+
+            registered = ReadProfilePath(guest.Value)
+                ?? throw new InvalidOperationException("Windows created the guest profile without registering it.");
+            if (!string.Equals(registered, Path.TrimEndingDirectorySeparator(Path.GetFullPath(path.ToString())),
+                StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("The new guest profile registration does not match its directory.");
+            }
+        }
+
+        EnsureNoBackupProfile(guest.Value);
+        ValidateProfile(guest.Value, registered, requireDirectory: true);
+        var hive = Path.Combine(registered, "NTUSER.DAT");
+        if (!Exists(hive) || (File.GetAttributes(hive) & (FileAttributes.ReparsePoint | FileAttributes.Directory)) != 0)
+        {
+            throw new InvalidOperationException("The new guest profile does not contain a valid Windows user registry.");
+        }
+    }
+
+    private static void SaveState(CleanupState state)
+    {
+        var temp = $"{StatePath}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write,
+                FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                JsonSerializer.Serialize(stream, state);
+                stream.Flush(flushToDisk: true);
+            }
+
+            File.Move(temp, StatePath, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temp))
+            {
+                File.Delete(temp);
+            }
+        }
     }
 
     private static CleanupState ReadState()
@@ -389,7 +459,7 @@ internal static class GuestProfileCleanup
         }
     }
 
-    private sealed record CleanupState(string Sid, string ProfilePath);
+    private sealed record CleanupState(string Sid, string ProfilePath, bool ProfileDeleted = false);
     private readonly record struct DirectoryIdentity(uint Volume, uint IndexHigh, uint IndexLow);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -449,6 +519,10 @@ internal static class GuestProfileCleanup
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DeleteProfile(string sid, string? profilePath, string? computerName);
+
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static extern int CreateProfile(string sid, string username, StringBuilder profilePath, uint size);
 
     [DllImport("userenv.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]

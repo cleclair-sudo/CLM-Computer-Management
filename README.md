@@ -39,8 +39,17 @@ Earlier installers could change the guest account's password. The current
 installer leaves it unchanged and does not remove any earlier Windows sign-in
 provider or managed credential.
 After a patron session, the agent attempts to delete the local `LIBRARY GUEST`
-Windows profile. The Windows account is preserved; Windows creates a new
-profile at its next sign-in. Cleanup is experimental and unvalidated.
+Windows profile. The Windows account, SID, and password are preserved. After
+verifying the old profile is gone, the agent automatically creates a fresh
+Windows profile before re-enabling the account. Staff do not need to re-add
+LIBRARY GUEST or manually create its profile between patrons.
+Cleanup is experimental and unvalidated.
+The patron sign-in screen waits for the dashboard's current sign-in mode
+before allowing entry. Username-only mode hides the passcode field and sends
+no passcode; passcode-only mode hides the username field. Sign-in-screen
+status checks fetch the current mode, including after staff change it.
+An unavailable settings endpoint reports a connection error instead of
+silently assuming that both fields are required.
 Files outside that profile, including shared folders, other drives, USB
 devices, network storage, backups, system logs, and online accounts, are not
 removed. This is not secure erasure.
@@ -50,7 +59,10 @@ temporarily disables the guest account. It signs out the guest and waits for
 Windows to unload the profile before deleting it. When installed with the
 Windows installer, a separate scheduled task retries cleanup if the agent is
 stopped; it does not interrupt a logged-in guest. The account is re-enabled
-only after cleanup succeeds. Failures are recorded in the agent log and block
+only after deletion and fresh-profile creation succeed. A durable cleanup
+stage lets the agent or scheduled task resume profile creation after a restart
+without deleting the replacement again. Existing pending cleanup records are
+supported. Failures are recorded in the agent log and block
 further CLM sign-ins until recovery.
 If cleanup remains pending, an administrator must inspect the log and resolve
 the cause; do not manually delete the cleanup state or re-enable the account
@@ -417,14 +429,21 @@ pending guest cleanup can resume when the service starts. Incomplete or
 unexpected installations are not overwritten. If setup fails, check the
 reported error and the service before retrying.
 
+The guest cleanup task runs as LocalSystem. Its task XML omits `LogonType`;
+`ServiceAccount` is a Task Scheduler API value, not a supported XML value.
+If an older installer reports `(26,35):LogonType:ServiceAccount`, use the
+updated installer and rerun setup. Files or service settings may already have
+changed during the failed attempt; a full uninstall is not required for this
+XML error.
+
 The installer also sets up staff tray controls if they are not already
 installed. On updates, it stops the installed CLM agent, tray, and patron
 executables before replacing them. After a successful update it removes leftover
 CLM setup temporary files and backups from the installation folder, while keeping
 configuration, passwords, logs, and Windows profiles except for pending guest
 profile cleanup. It does not remove an
-earlier Windows sign-in provider. You will be asked to create a local staff
-username and password only if staff controls are not installed. The tray icon
+earlier Windows sign-in provider. Staff controls use dashboard Admin credentials
+instead of a separate local staff password. The tray icon
 appears after the next Windows sign-in, or you can open
 `C:\Program Files\CLM-RR Agent\Clm.Rr.Agent.Tray.exe` directly.
 
@@ -432,6 +451,11 @@ Setup configures the patron screen to run when `LIBRARY GUEST` signs in. It
 does not change the guest password or remove a Windows sign-in provider or
 managed password installed by an earlier version. The screen and session flow
 and cleanup flow are unvalidated, and desktop lockdown is not implemented.
+Setup also enables the machine-wide Windows **Don't launch privacy settings
+experience on user logon** policy (`DisablePrivacyExperience`). On supported
+Windows editions, fresh profiles skip that privacy setup screen. This does not
+choose location-service permissions or suppress every Windows/app first-run
+prompt; managed policies can override it.
 
 Use the Services console or `Get-Service CLMRRAgent` to inspect its status.
 Do not install the service on a public workstation as a security control.
@@ -446,15 +470,19 @@ dotnet publish src\Clm.Rr.Agent.Tray -c Release -r win-x64 --self-contained true
 ```
 
 Run `build-agent-tray\Clm.Rr.Agent.Tray.exe` on a workstation where the
-agent is already installed. Approve Windows administrator access and set a
-local staff username and password. Setup copies the tray app into the protected agent
+agent is already installed. Approve Windows administrator access.
+Setup copies the tray app into the protected agent
 folder and registers it to start for users at sign-in. After signing in again,
-open **Agent controls** from the tray icon. Windows requests administrator
-approval and then the app asks for the local staff username and password.
-Older staff-password-only installations use `admin` as the username.
-During an active `LIBRARY GUEST` session, Ctrl+Shift+L opens the same controls
-while the tray app is running. It still requires Windows administrator approval
-and the staff login. The shortcut has not been validated on the sign-in screen.
+open **Staff Login** from the tray icon or the patron screen, before or during
+a patron session. Windows requests administrator approval, then the app
+verifies the dashboard staff username/password over the configured HTTPS
+connection using workstation credentials. An enabled dashboard Admin account
+is required; Operators and the initial unchanged admin password are rejected.
+Passwords are not saved locally. Login attempts share the dashboard login
+rate limit. The dashboard must be online and updated to support this endpoint;
+the agent service can be stopped because authentication does not use its pipe.
+Close the controls to end staff access. Ctrl+Shift+L is no longer registered.
+Existing local staff-password files are preserved but no longer used.
 The lockdown buttons request the app blocklist and Task Manager policy on or
 off. The running agent applies the request and reports status in staff controls.
 The app blocklist defaults off until staff requests it. Turning off a
@@ -464,7 +492,7 @@ changes. These controls do not secure the sign-in screen or provide a full
 Windows lockdown.
 
 The Windows administrator permission is the security boundary, not the tray
-password. Stopping the service is temporary: it starts again after a Windows
+login. Stopping the service is temporary: it starts again after a Windows
 restart. Closing the tray does not stop the service. Changes to a running
 agent's connection restart the service; a stopped agent stays stopped.
 The installer only installs a certificate authority when explicitly requested

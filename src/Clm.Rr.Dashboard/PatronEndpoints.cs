@@ -48,6 +48,20 @@ internal static class PatronEndpoints
         });
 
         var routes = app.MapGroup(Prefix).AllowAnonymous();
+        routes.MapPost("/staff-login", (DashboardStore store, WorkstationStaffLogin request) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Username) || request.Username.Length > 100
+                || request.Username.Any(char.IsControl) || string.IsNullOrEmpty(request.Password)
+                || request.Password.Length > 1024)
+            {
+                return Results.Unauthorized();
+            }
+
+            var staff = store.Authenticate(request.Username.Trim(), request.Password);
+            return staff is { Role: "Admin", ChangeRequired: false }
+                ? Results.NoContent()
+                : Results.Unauthorized();
+        });
         foreach (var action in new[] { "quote", "reserve", "complete", "cancel" })
         {
             var operation = action;

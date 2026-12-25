@@ -32,6 +32,7 @@ internal sealed class PatronForm : Form
         Visible = false
     };
     private readonly Button refresh = new() { Text = "Check connection", AutoSize = true, Tag = "secondary" };
+    private readonly Button staffLogin = new() { Text = "Staff Login", AutoSize = true, Tag = "secondary" };
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 1000 };
     private readonly Panel box = new() { Size = new Size(400, 420), BackColor = SystemColors.Control, AutoScroll = true };
     private TimeSpan? remainingAtUpdate;
@@ -41,7 +42,8 @@ internal sealed class PatronForm : Form
     private bool ending;
     private bool showingDesktop;
     private KeyboardGuard? keyboard;
-    private string signInMode = "both";
+    private string? signInMode;
+    private bool staffControlsOpen;
 
     public PatronForm()
     {
@@ -68,8 +70,12 @@ internal sealed class PatronForm : Form
         login.Controls.Add(passcodeLabel);
         login.Controls.Add(passcode);
         login.Controls.Add(signIn);
+        login.Visible = false;
+        signIn.Enabled = false;
+        message.Text = "Connecting to the session service...";
         layout.Controls.Add(login);
         layout.Controls.Add(refresh);
+        layout.Controls.Add(staffLogin);
         box.Controls.Add(layout);
         box.Controls.Add(end);
         AgentTheme.Apply(box);
@@ -80,12 +86,13 @@ internal sealed class PatronForm : Form
         end.Click += async (_, _) => await EndAsync();
         refresh.Click += async (_, _) => await RefreshAsync();
         signIn.Click += async (_, _) => await SignInAsync();
+        staffLogin.Click += async (_, _) => await OpenStaffControlsAsync();
         AcceptButton = signIn;
         Shown += async (_, _) =>
         {
             try
             {
-                keyboard = new KeyboardGuard(() => !showingDesktop);
+                keyboard = new KeyboardGuard(() => !showingDesktop && !staffControlsOpen);
             }
             catch (Win32Exception ex)
             {
@@ -96,7 +103,7 @@ internal sealed class PatronForm : Form
         };
         timer.Tick += async (_, _) =>
         {
-            if (!showingDesktop)
+            if (!showingDesktop && !staffControlsOpen)
             {
                 var screens = SystemInformation.VirtualScreen;
                 if (Bounds != screens)
@@ -113,7 +120,7 @@ internal sealed class PatronForm : Form
             }
 
             UpdateRemaining();
-            if (++refreshSeconds >= 10 && !ending)
+            if (++refreshSeconds >= 10 && !ending && !staffControlsOpen)
             {
                 refreshSeconds = 0;
                 await RefreshAsync();
@@ -124,6 +131,12 @@ internal sealed class PatronForm : Form
 
     private async Task SignInAsync()
     {
+        if (signInMode is null)
+        {
+            message.Text = "Check the connection before signing in.";
+            return;
+        }
+
         var name = username.Text.Trim();
         var code = passcode.Text;
         var needsUsername = signInMode != "passcode";
@@ -131,13 +144,64 @@ internal sealed class PatronForm : Form
         if ((needsUsername && name.Length == 0)
             || (needsPasscode && (code.Length != 6 || !code.All(ch => ch >= '0' && ch <= '9'))))
         {
-            message.Text = "Enter the required sign-in details. Passcodes have six digits.";
+            message.Text = needsPasscode
+                ? "Enter the required sign-in details. Passcodes have six digits."
+                : "Enter your library username.";
             return;
         }
 
         passcode.Clear();
         await SendAsync(new PatronRequest(Guid.NewGuid(), "login",
             needsUsername ? name : "", needsPasscode ? code : ""), true);
+    }
+
+    private async Task OpenStaffControlsAsync()
+    {
+        if (staffControlsOpen)
+        {
+            return;
+        }
+        if (busy)
+        {
+            message.Text = "Wait for the current request to finish before opening Staff Login.";
+            return;
+        }
+
+        staffControlsOpen = true;
+        staffLogin.Enabled = false;
+        TopMost = false;
+        try
+        {
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CLM-RR Agent");
+            var executable = Path.Combine(folder, "Clm.Rr.Agent.Tray.exe");
+            if (!File.Exists(executable) || (File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0
+                || (File.GetAttributes(executable) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException("Staff controls are missing or invalid. Update the workstation installer.");
+            }
+            var start = new ProcessStartInfo(executable) { UseShellExecute = true, Verb = "runas" };
+            start.ArgumentList.Add("--manage");
+            using var process = Process.Start(start)
+                ?? throw new InvalidOperationException("Could not open staff controls.");
+            await process.WaitForExitAsync();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            MessageBox.Show(this, "Windows administrator approval is required for Staff Login.",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException
+            or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            MessageBox.Show(this, $"Staff controls could not be opened: {ex.Message}",
+                Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        finally
+        {
+            staffControlsOpen = false;
+            staffLogin.Enabled = true;
+            TopMost = true;
+        }
     }
 
     private async Task EndAsync()
@@ -195,7 +259,7 @@ internal sealed class PatronForm : Form
         {
             busy = false;
             refresh.Enabled = !ending;
-            signIn.Enabled = !ending;
+            signIn.Enabled = !ending && signInMode is not null && login.Visible;
         }
     }
 
@@ -206,6 +270,14 @@ internal sealed class PatronForm : Form
             signInMode = response.SignInMode;
             usernameLabel.Visible = username.Visible = signInMode != "passcode";
             passcodeLabel.Visible = passcode.Visible = signInMode != "username";
+            if (signInMode == "username")
+            {
+                passcode.Clear();
+            }
+            else if (signInMode == "passcode")
+            {
+                username.Clear();
+            }
         }
 
         if (response.State == "ending")
@@ -235,7 +307,7 @@ internal sealed class PatronForm : Form
         }
 
         remainingAtUpdate = null;
-        login.Visible = true;
+        login.Visible = response.State == "login" && signInMode is not null;
         ShowLoginScreen();
         remaining.Text = "";
         end.Enabled = false;
